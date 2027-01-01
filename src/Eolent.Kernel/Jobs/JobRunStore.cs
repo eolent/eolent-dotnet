@@ -23,6 +23,9 @@ public sealed record JobRun
     /// <summary>How the run was started.</summary>
     public required JobTrigger Trigger { get; init; }
 
+    /// <summary>For an entry of a queued job, what to work on; null otherwise.</summary>
+    public string? Key { get; init; }
+
     /// <summary>Who started a manual run.</summary>
     public JobStartedBy? StartedBy { get; init; }
 
@@ -117,9 +120,17 @@ public interface IJobRunStore
 
     /// <summary>
     /// Runs of the jobs named in <paramref name="jobs"/> that are queued or waiting for a retry and whose next attempt is due at <paramref name="now"/>, oldest first, at most <paramref name="limit"/>.
-    /// The scheduler names the jobs it knows, so a run of a job that no installed module declares any more (a module was removed) never takes a place another run needs.
+    /// The scheduler names the jobs it knows, so a run of a job that no installed module declares any more (a module was removed) never takes a place another run needs. Entries of queued jobs (trigger <see cref="JobTrigger.Queue"/>) are never among them.
     /// </summary>
     Task<IReadOnlyList<JobRun>> GetDueAsync(DateTimeOffset now, int limit, IReadOnlyCollection<string> jobs, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The tenant keys that have a due entry of one of the queued <paramref name="jobs"/> whose job is not paused for them.
+    /// </summary>
+    Task<IReadOnlyList<Guid>> GetDueEntryTenantsAsync(DateTimeOffset now, IReadOnlyCollection<string> jobs, CancellationToken cancellationToken);
+
+    /// <summary>The due entries of <paramref name="tenantKey"/> of the queued <paramref name="jobs"/> whose job is not paused there, longest waiting first, at most <paramref name="limit"/>.</summary>
+    Task<IReadOnlyList<JobRun>> GetDueEntriesAsync(Guid tenantKey, DateTimeOffset now, int limit, IReadOnlyCollection<string> jobs, CancellationToken cancellationToken);
 
     /// <summary>Runs whose status is running.</summary>
     Task<IReadOnlyList<JobRun>> GetRunningAsync(CancellationToken cancellationToken);

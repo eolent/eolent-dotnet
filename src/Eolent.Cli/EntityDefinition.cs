@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
 
@@ -31,6 +32,7 @@ internal enum FieldType
 /// <param name="Reference">The entity of the same module whose id this guid field holds (<c>ref=Ticket</c>), or null: the screens then offer a picker of that entity instead of a text box.</param>
 /// <param name="Values">The codes a string field takes (<c>values=Open|InProgress|Closed</c>), a fixed list the code relies on, or null for free text.</param>
 /// <param name="Default">The value a new row takes when the create does not name one (<c>default=Open</c>): one of <paramref name="Values"/>, or null.</param>
+/// <param name="Numbered">Whether the module gives the field its value from a series when the record is created (<c>--number</c>); it is a <see cref="Server"/> field.</param>
 /// <param name="Server">
 /// Whether only the module writes the field (<c>server</c>): it is left out of the create and change requests, their validators, the generated tests' sample bodies and the screens' forms,
 /// and it is in the answer (a booking's status, a supplier's reference, the last error).
@@ -39,7 +41,10 @@ internal enum FieldType
 /// Whether it is long text (the type <c>text</c>): a string of its own limits, with a textarea on the form, that is no column of a list, never names a row and is no key.
 /// </param>
 /// <param name="Group">The title of the group of the field on the screens (<c>group=Billing address</c>), or null. Only the web definition reads it.</param>
-internal sealed record EntityField(string Name, FieldType Type, bool Required, int Length, int Precision, int Scale, string? Reference = null, IReadOnlyList<string>? Values = null, string? Default = null, bool Server = false, bool Long = false, string? Group = null)
+/// <param name="Sortable">Whether the list was asked to sort by it (<c>sortable</c>, <c>--sortable</c>).</param>
+/// <param name="Filterable">Whether the list was asked to filter by it (<c>filterable</c>, <c>--filterable</c>).</param>
+/// <param name="ReadOnly">The API answers the value and takes none (a column of an imported table that the module or the other application writes): the web definition says so, and the screens show it and leave it off their forms.</param>
+internal sealed record EntityField(string Name, FieldType Type, bool Required, int Length, int Precision, int Scale, string? Reference = null, IReadOnlyList<string>? Values = null, string? Default = null, bool Server = false, bool Long = false, string? Group = null, bool Sortable = false, bool Filterable = false, bool ReadOnly = false, bool Numbered = false)
 {
     /// <summary>Whether a client writes the field: it is in the create and change requests.</summary>
     public bool Client => !Server;
@@ -149,6 +154,12 @@ internal sealed partial record EntityDefinition(string Name, string Plural, IRea
     /// <summary>The sample department of the generated tests: the one the test host puts the administrator in.</summary>
     public const string TestDepartment = "11111111-1111-4111-8111-111111111111";
 
+    /// <summary>The route the entity's own endpoints have, or null for a new entity.</summary>
+    public ApiRoute? Existing { get; init; }
+
+    /// <summary>Where the list and the record are in the API.</summary>
+    public ApiRoute Route => Existing ?? new ApiRoute(ApiRoute.SegmentOf(Plural), ApiRoute.IdParamOf(Name));
+
     /// <summary>The fields a client writes (all but the <see cref="EntityField.Server"/> ones), in their order.</summary>
     public IReadOnlyList<EntityField> ClientFields => [.. Fields.Where(static f => f.Client)];
 
@@ -244,6 +255,52 @@ internal sealed partial record EntityDefinition(string Name, string Plural, IRea
         return ([.. fields.Select(f => names.Any(n => string.Equals(n, f.Name, StringComparison.OrdinalIgnoreCase)) ? f with { Server = true } : f)], null);
     }
 
+    /// <summary>Marks the fields <c>--sortable</c> and <c>--filterable</c> name; returns the problem for a field that cannot be one, or null.</summary>
+    public static (IReadOnlyList<EntityField> Fields, string? Problem) MarkQueried(IReadOnlyList<EntityField> fields, IReadOnlyList<string> sortable, IReadOnlyList<string> filterable)
+    {
+        ArgumentNullException.ThrowIfNull(fields);
+        ArgumentNullException.ThrowIfNull(sortable);
+        ArgumentNullException.ThrowIfNull(filterable);
+        foreach (var (option, names) in new[] { ("sortable", sortable), ("filterable", filterable) })
+        {
+            if (names.FirstOrDefault(n => Find(fields, n) is null) is { } unknown)
+            {
+                return ([], $"--{option} {unknown} names no field of the entity; give the field with --field too (or mark it with the field option {option}: --field {unknown}:date:{option})");
+            }
+        }
+
+        var marked = fields.Select(f => f with
+        {
+            Sortable = f.Sortable || sortable.Any(n => string.Equals(n, f.Name, StringComparison.OrdinalIgnoreCase)),
+            Filterable = f.Filterable || filterable.Any(n => string.Equals(n, f.Name, StringComparison.OrdinalIgnoreCase)),
+        }).ToList();
+        var problem = marked.Select(static f => f.Sortable ? SortProblem(f) : null).FirstOrDefault(static p => p is not null)
+            ?? marked.Select(static f => f.Filterable ? FilterProblem(f) : null).FirstOrDefault(static p => p is not null);
+        return problem is null ? (marked, null) : ([], problem);
+    }
+
+    /// <summary>Whether a list can be sorted by the field: every row has a value of it, and a value is short enough to be a position in a cursor.</summary>
+    public static bool CanSort(EntityField field)
+    {
+        ArgumentNullException.ThrowIfNull(field);
+        return SortProblem(field) is null;
+    }
+
+    private static string? SortProblem(EntityField f)
+        => f.IsSecret || f.Long ? $"\"{f.Name}\" cannot be sortable: a list is not sorted by a secret or by long text"
+        : f.Type is FieldType.Bool or FieldType.Guid ? $"\"{f.Name}\" cannot be sortable: a yes-or-no or an id gives no order a person can use"
+        : !f.Required ? $"\"{f.Name}\" cannot be sortable: a list pages by the value of its order, so every row needs one; add :required"
+        : f.Type == FieldType.String && f.Length > MaxSortLength ? $"\"{f.Name}\" cannot be sortable: a text of more than {MaxSortLength} characters does not fit into a cursor"
+        : null;
+
+    private static string? FilterProblem(EntityField f)
+        => f.IsSecret || f.Long ? $"\"{f.Name}\" cannot be filterable: a list is not filtered by a secret or by long text"
+        : f.Name is "SearchText" or "SortBy" or "Ascending" or "Deleted" ? $"\"{f.Name}\" cannot be filterable: the list has a parameter of that name; choose another name"
+        : f.Type == FieldType.String && f.Length > MaxSortLength ? $"\"{f.Name}\" cannot be filterable: a text of more than {MaxSortLength} characters does not fit into an index"
+        : null;
+
+    private const int MaxSortLength = 500;
+
     /// <summary>
     /// A required server field of an entity with the native create needs <c>default=</c>: the create takes no value for it from the request, so without one the new row
     /// would have none. A mirror (no native create) is written by its sync, which sets every field.
@@ -295,7 +352,7 @@ internal sealed partial record EntityDefinition(string Name, string Plural, IRea
         return (rows, null);
     }
 
-    private static readonly HashSet<string> Reserved = new(StringComparer.OrdinalIgnoreCase) { "Id", "TenantId", "CreatedAt", "UpdatedAt", "Version", "Cleared" };
+    private static readonly HashSet<string> Reserved = new(StringComparer.OrdinalIgnoreCase) { "Id", "TenantId", "CreatedAt", "UpdatedAt", "Version", "Cleared", "LegacyId" };
 
     private static readonly string[] SecretSuffixes = ["Password", "Secret", "Token", "ApiKey", "PrivateKey"];
 
@@ -322,10 +379,55 @@ internal sealed partial record EntityDefinition(string Name, string Plural, IRea
     /// </summary>
     public EntityField? Display => DisplayOf(Fields);
 
+    /// <summary>The field numbered from a series (<c>--number</c>), or null.</summary>
+    public EntityField? NumberField => Fields.FirstOrDefault(static f => f.Numbered);
+
+    /// <summary>The number property of each numbered entity this one refers to, by the entity's name: the generated tests set it on the rows they add.</summary>
+    public IReadOnlyDictionary<string, string> ReferredNumbers { get; init; } = new Dictionary<string, string>(StringComparer.Ordinal);
+
+    /// <summary>The number property of an entity of the module that is there, when it is numbered from a series; else null.</summary>
+    public static string? NumberPropertyOf(string moduleFolder, string ns, string entity)
+    {
+        var file = Path.Combine(moduleFolder, ns + ".Domain", entity + ".cs");
+        var match = File.Exists(file) ? NumberKeyProperty().Match(File.ReadAllText(file)) : System.Text.RegularExpressions.Match.Empty;
+        return match.Success ? match.Groups[1].Value : null;
+    }
+
+    /// <summary>
+    /// What a row that a test adds straight through the data layer sets for its number: a value of its own, so that the row waits for no series (which only a create of the module makes). Empty without a number.
+    /// </summary>
+    public static string NumberAssignment(string? property) => property is null ? string.Empty : property + " = Guid.CreateVersion7().ToString(\"N\"), ";
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"public string\? NumberSequenceKey => (\w+)\.Length == 0")]
+    private static partial System.Text.RegularExpressions.Regex NumberKeyProperty();
+
+    /// <summary>The longest number of a series.</summary>
+    public const int NumberLength = 32;
+
+    /// <summary>The field of <c>--number name</c>: a text the module writes, or what is wrong with the name.</summary>
+    public static (EntityField? Field, string? Problem) NumberFieldOf(string name)
+    {
+        var (fields, problem) = ParseFields([name + ":string:" + NumberLength.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
+        if (problem is not null)
+        {
+            return (null, problem);
+        }
+
+        return name.Contains(':', StringComparison.Ordinal)
+            ? (null, "--number takes the name of the field only, such as --number Number")
+            : (fields[0] with { Required = true, Server = true, Numbered = true }, null);
+    }
+
     /// <summary>The display field of a list of fields (see <see cref="Display"/>).</summary>
     public static EntityField? DisplayOf(IReadOnlyList<EntityField> fields)
     {
         ArgumentNullException.ThrowIfNull(fields);
+        // A number from a series is what people call the record.
+        if (fields.FirstOrDefault(static f => f.Numbered) is { } number)
+        {
+            return number;
+        }
+
         var strings = fields.Where(static f => f.Type == FieldType.String && f.Client && !f.Long).ToList();
         var free = strings.Where(static f => f.Values is null).ToList();
         var text = free.Count > 0 ? free : strings;
@@ -428,6 +530,8 @@ internal sealed partial record EntityDefinition(string Name, string Plural, IRea
         IReadOnlyList<string>? values = null;
         string? defaultValue = null;
         var server = false;
+        var sortable = false;
+        var filterable = false;
         string? group = null;
         var isLong = parts[1].Equals("text", StringComparison.OrdinalIgnoreCase);
         var limit = isLong ? MaxTextLength : MaxLength;
@@ -440,6 +544,14 @@ internal sealed partial record EntityDefinition(string Name, string Plural, IRea
             else if (option.Equals("server", StringComparison.OrdinalIgnoreCase) && !server)
             {
                 server = true;
+            }
+            else if (option.Equals("sortable", StringComparison.OrdinalIgnoreCase) && !sortable)
+            {
+                sortable = true;
+            }
+            else if (option.Equals("filterable", StringComparison.OrdinalIgnoreCase) && !filterable)
+            {
+                filterable = true;
             }
             else if (length is null && type == FieldType.String && LooksLikeLength(option) && !TryLength(option, limit, out _))
             {
@@ -505,11 +617,21 @@ internal sealed partial record EntityDefinition(string Name, string Plural, IRea
             }
             else
             {
-                return (null, $"the option \"{option}\" of \"{name}\" is not required, server, a length, precision=P,S, ref=Entity, values=A|B|C, default=A or group=Title (each once)");
+                return (null, $"the option \"{option}\" of \"{name}\" is not required, server, sortable, filterable, a length, precision=P,S, ref=Entity, values=A|B|C, default=A or group=Title (each once)");
             }
         }
 
-        var field = new EntityField(name, type.Value, required, length ?? (isLong ? DefaultTextLength : 100), precision?.Item1 ?? 18, precision?.Item2 ?? 4, reference, values, defaultValue, server, isLong, group);
+        var field = new EntityField(name, type.Value, required, length ?? (isLong ? DefaultTextLength : 100), precision?.Item1 ?? 18, precision?.Item2 ?? 4, reference, values, defaultValue, server, isLong, group, sortable, filterable);
+        if ((sortable ? SortProblem(field) : null) is { } unsortable)
+        {
+            return (null, unsortable);
+        }
+
+        if ((filterable ? FilterProblem(field) : null) is { } unfilterable)
+        {
+            return (null, unfilterable);
+        }
+
         if (server && group is not null)
         {
             return (null, $"\"{name}\" is a server field, which no screen shows: it takes no group");
@@ -548,7 +670,7 @@ internal sealed partial record EntityDefinition(string Name, string Plural, IRea
         return words.ToString();
     }
 
-    private static bool IsCode(string text) => text.Length > 0 && char.IsAsciiLetterUpper(text[0]) && text.All(char.IsAsciiLetterOrDigit);
+    internal static bool IsCode(string text) => text.Length > 0 && char.IsAsciiLetterUpper(text[0]) && text.All(char.IsAsciiLetterOrDigit);
 
     private const int MaxLength = 4000;
 

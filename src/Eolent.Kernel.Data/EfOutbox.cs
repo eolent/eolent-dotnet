@@ -8,6 +8,7 @@ using Eolent.Kernel.Domain;
 using Eolent.Kernel.Errors;
 using Eolent.Kernel.Events;
 using Eolent.Kernel.Idempotency;
+using Eolent.Kernel.Loading;
 using Eolent.Kernel.Outbox;
 using Eolent.Kernel.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -22,15 +23,25 @@ namespace Eolent.Kernel.Data;
 /// and the events it publishes are committed together or not at all.
 /// </summary>
 /// <typeparam name="TContext">The application's context.</typeparam>
-public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase
+public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase, IBatchWithoutSavepoints
     where TContext : EolentDbContext
 {
     private readonly TContext _context;
     private readonly AuditChangeRecorder? _audit;
+    private readonly List<DeferredEvent> _deferredAudit = [];
     private readonly EfIdempotencyStore<TContext>? _idempotency;
     private readonly IServiceProvider? _services;
     private bool _inBatch;
     private bool _inItem;
+    private bool _skipItemSavepoints;
+
+    /// <inheritdoc />
+    public override bool InBatch => _inBatch;
+
+    bool IBatchWithoutSavepoints.SkipItemSavepoints
+    {
+        set => _skipItemSavepoints = value;
+    }
 
     /// <summary>Creates the unit of work.</summary>
     /// <param name="context">The context whose changes are saved.</param>
@@ -116,6 +127,7 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase
     /// <inheritdoc />
     protected override IReadOnlyList<EventEnvelope> ChangeEvents()
     {
+        _deferredAudit.Clear();
         if (_audit is null)
         {
             return [];
@@ -123,8 +135,11 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase
 
         // Handlers of domain events may have changed more entities; the entries describe everything that is saved.
         _context.ChangeTracker.DetectChanges();
-        return _audit.Collect(_context.ChangeTracker);
+        return _audit.Collect(_context.ChangeTracker, _deferredAudit);
     }
+
+    /// <inheritdoc />
+    protected override IReadOnlyList<DeferredEvent> DeferredChangeEvents() => [.. _deferredAudit];
 
     /// <inheritdoc />
     protected override IEnumerable<IHasDomainEvents> TrackedAggregates()
@@ -183,20 +198,48 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase
             return await work(cancellationToken).ConfigureAwait(false);
         }
 
+        return await ExecuteOwnedAsync(work, System.Data.IsolationLevel.Serializable, cancellationToken).ConfigureAwait(false);
+    }
+
+    // A constraint or a trigger of the other application that is checked at the commit (PostgreSQL, deferred) speaks of the rows this transaction wrote to its tables, deleted ones included.
+    private Exception? RefusedAtCommit(System.Data.Common.DbException exception)
+    {
+        if (!_context.WroteImported)
+        {
+            return null;
+        }
+
+        return (Exception?)UniqueViolations.Read(new DbUpdateException(exception.Message, exception)) ?? DatabaseRefusals.Read(exception);
+    }
+
+    /// <inheritdoc />
+    public override async Task<T> ExecuteInTransactionAsync<T>(Func<CancellationToken, Task<T>> work, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(work);
+        if (_context.Database.CurrentTransaction is not null || _context.Database.ProviderName?.Contains("InMemory", StringComparison.Ordinal) == true)
+        {
+            return await work(cancellationToken).ConfigureAwait(false);
+        }
+
+        return await ExecuteOwnedAsync(work, System.Data.IsolationLevel.ReadCommitted, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<T> ExecuteOwnedAsync<T>(Func<CancellationToken, Task<T>> work, System.Data.IsolationLevel isolation, CancellationToken cancellationToken)
+    {
         var attempt = 0;
         try
         {
-            return await ExecuteSerializableCoreAsync(work, () => attempt++ > 0, cancellationToken).ConfigureAwait(false);
+            return await ExecuteOwnedCoreAsync(work, isolation, () => attempt++ > 0, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is not ConcurrencyConflictException && SerializationFailures.Is(exception))
         {
             // The attempts of the provider's retrying strategy are used up (or it is off) and the database still reports that this transaction lost against a concurrent one: that is a lost race,
             // the same as a stale version, and ConflictRetry repeats the use case for it.
-            throw new ConcurrencyConflictException("A serializable transaction lost against a concurrent one.", exception);
+            throw new ConcurrencyConflictException("The transaction lost against a concurrent one.", exception);
         }
     }
 
-    private async Task<T> ExecuteSerializableCoreAsync<T>(Func<CancellationToken, Task<T>> work, Func<bool> repeated, CancellationToken cancellationToken)
+    private async Task<T> ExecuteOwnedCoreAsync<T>(Func<CancellationToken, Task<T>> work, System.Data.IsolationLevel isolation, Func<bool> repeated, CancellationToken cancellationToken)
     {
         return await _context.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
         {
@@ -205,15 +248,25 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase
                 // A repeated attempt starts from nothing: what the failed one tracked, claimed and published is gone with its rollback.
                 _context.ChangeTracker.Clear();
                 ResetAfterRollback();
+                _services?.GetService<Eolent.Kernel.Errors.Warnings>()?.Forget();
                 // The failed commit took the idempotency claims out of the store and their rows were rolled back with it: the attempt that succeeds must save them.
                 _idempotency?.RestoreTakenClaims();
             }
 
-            var transaction = await _context.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken).ConfigureAwait(false);
+            var transaction = await _context.Database.BeginTransactionAsync(isolation, cancellationToken).ConfigureAwait(false);
             await using (transaction.ConfigureAwait(false))
             {
+                _context.WroteImported = false;
                 var result = await work(cancellationToken).ConfigureAwait(false);
-                await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+                }
+                catch (System.Data.Common.DbException exception) when (RefusedAtCommit(exception) is { } refused)
+                {
+                    throw refused;
+                }
+
                 _idempotency?.ForgetTakenClaims();
                 return result;
             }
@@ -295,7 +348,7 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase
                     kept = keep(answer);
                     if (kept)
                     {
-                        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+                        await CommitBatchAsync(transaction, cancellationToken).ConfigureAwait(false);
                         _idempotency?.ForgetTakenClaims();
                     }
                     else
@@ -330,6 +383,19 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase
         return result;
     }
 
+    // Under CommitOnce a commit that failed without the database saying no is not repeated, neither by the execution strategy nor by the caller.
+    private static async Task CommitBatchAsync(IDbContextTransaction transaction, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (CommitOnce.IsOn && exception is not OperationCanceledException && !RefusedCommits.Is(exception))
+        {
+            throw new CommitUnknownException(exception);
+        }
+    }
+
     private sealed class Batch(EfUnitOfWork<TContext> unit, IDbContextTransaction transaction) : IUnitOfWorkBatch
     {
         private const string Savepoint = "eolent_item";
@@ -355,7 +421,12 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase
 
             var context = unit._context;
             var undo = context.UndoOnRollback!.Count;
-            await transaction.CreateSavepointAsync(Savepoint, cancellationToken).ConfigureAwait(false);
+            var alone = !unit._skipItemSavepoints;
+            if (alone)
+            {
+                await transaction.CreateSavepointAsync(Savepoint, cancellationToken).ConfigureAwait(false);
+            }
+
             unit._inItem = true;
             try
             {
@@ -366,14 +437,25 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase
                     throw new InvalidOperationException("An item of a batch returned with changes that it did not commit: they would be lost.");
                 }
 
-                await CheckDeferredConstraintsAsync(context, cancellationToken).ConfigureAwait(false);
-                await transaction.ReleaseSavepointAsync(Savepoint, cancellationToken).ConfigureAwait(false);
+                // Without a savepoint a constraint that fails at the commit loses the batch like any other failure.
+                if (alone)
+                {
+                    await CheckDeferredConstraintsAsync(context, cancellationToken).ConfigureAwait(false);
+                    await transaction.ReleaseSavepointAsync(Savepoint, cancellationToken).ConfigureAwait(false);
+                }
             }
             catch (Exception exception)
             {
                 try
                 {
-                    await transaction.RollbackToSavepointAsync(Savepoint, CancellationToken.None).ConfigureAwait(false);
+                    if (alone)
+                    {
+                        await transaction.RollbackToSavepointAsync(Savepoint, CancellationToken.None).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        _broken = exception;
+                    }
                 }
 #pragma warning disable CA1031 // The failure of the item is what the caller must see; a rollback that fails too only marks the batch as unable to go on.
                 catch (Exception)

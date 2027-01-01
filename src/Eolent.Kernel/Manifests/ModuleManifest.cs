@@ -15,6 +15,9 @@ public enum Tenancy
 {
     TenantScoped,
     None,
+
+    /// <summary>Entities only (hub ADR 0017): every row belongs to the module's bound tenant, and the table has no tenant column.</summary>
+    BoundTenant,
 }
 
 /// <summary>Who can hold a permission.</summary>
@@ -162,14 +165,29 @@ public sealed record ManifestEntity
 
     public bool Import { get; init; }
 
+    /// <summary>A picture among the files of a record can be published at a public address (spec/files.md section 8, ADR 0053).</summary>
+    public bool PublicImages { get; init; }
+
+    /// <summary>A person who may read a record sees its history (spec/history.md).</summary>
+    public bool History { get; init; }
+
     public bool Auditing { get; init; } = true;
 
     public bool AuditReads { get; init; }
 
     public IReadOnlyList<string> SensitiveProperties { get; init; } = [];
 
+    /// <summary>Text properties, as in the API representation, that may also hold a text in other languages of the tenant (spec/content-languages.md).</summary>
+    public IReadOnlyList<string> TranslatedProperties { get; init; } = [];
+
     /// <summary>When set, people see only the rows that belong to them (spec/record-access.md).</summary>
     public ManifestRecordAccess? RecordAccess { get; init; }
+
+    /// <summary>The entity is the lines of this entity of the same module, written <c>Module.Entity</c> (spec/lines.md).</summary>
+    public string? LinesOf { get; init; }
+
+    /// <summary>Several records can be deleted, changed or restored in one request (spec/many-rows.md).</summary>
+    public bool Bulk { get; init; }
 }
 
 /// <summary>Whose rows a person sees: its own (<c>person</c>) or its department's (<c>department</c>).</summary>
@@ -242,7 +260,18 @@ public sealed record ManifestJob
 
     public ManifestJobRetry Retry { get; init; } = new();
 
-    public MissedRuns MissedRuns { get; init; } = MissedRuns.RunOnce;
+    public MissedRuns MissedRuns
+    {
+        get => _missedRuns ?? MissedRuns.RunOnce;
+        init => _missedRuns = value;
+    }
+
+    /// <summary>Whether the manifest says <c>missedRuns</c>, which a queued job must not.</summary>
+    internal bool DeclaresMissedRuns => _missedRuns is not null;
+
+    private readonly MissedRuns? _missedRuns;
+
+    public bool Queue { get; init; }
 
     public string? RunPermission { get; init; }
 }
@@ -302,6 +331,12 @@ public sealed record ManifestError
     public string? Description { get; init; }
 
     public IReadOnlyList<string> Arguments { get; init; } = [];
+
+    /// <summary>A refusal that a person may confirm (spec/warnings.md).</summary>
+    public bool Warning { get; init; }
+
+    /// <summary>Who may confirm the warning: a tenant permission of the module; null means whoever may run the operation.</summary>
+    public string? Permission { get; init; }
 }
 
 public sealed record ManifestUi

@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 
 namespace Eolent.Cli;
@@ -10,14 +12,24 @@ public sealed partial class CliApp
 {
     private static async Task<string?> EntityAddAsync(Session session, Args args)
     {
-        var problem = Check(args, ["module", "plural", "field", "prefix", "ui", "web", "delete", "hard-delete", "delete-permission", "no-create", "no-update", "lookup", "row", "key", "key-within", "server", "attachments", "owned", "import", "no-import"], 3);
+        var problem = Check(args, ["module", "plural", "field", "prefix", "ui", "web", "delete", "hard-delete", "delete-permission", "no-create", "no-update", "lookup", "row", "key", "key-within", "server", "sortable", "filterable", "attachments", "owned", "bulk", "import", "no-import", "lines-of", "total", "history", "number"], 3);
         if (problem is not null)
         {
             return problem;
         }
 
+        if (args.Flag("lines-of") || args.Get("lines-of") is not null)
+        {
+            return await LinesAddAsync(session, args).ConfigureAwait(false);
+        }
+
+        if (args.Flag("total") || args.Get("total") is not null)
+        {
+            return "--total names what is computed from the lines of a record: give --lines-of too";
+        }
+
         var name = args.Positional[2];
-        var plural = args.Get("plural") ?? name + "s";
+        var plural = args.Get("plural") ?? Db.Naming.Plural(name);
         if (!PascalName().IsMatch(name) || !PascalName().IsMatch(plural))
         {
             return "give the entity name and --plural as one word starting with a capital letter (letters and digits only)";
@@ -100,6 +112,12 @@ public sealed partial class CliApp
             return fieldProblem;
         }
 
+        (fields, fieldProblem) = EntityDefinition.MarkQueried(fields, args.GetAll("sortable"), args.GetAll("filterable"));
+        if (fieldProblem is not null)
+        {
+            return fieldProblem;
+        }
+
         var (key, keyWithin, keyProblem) = EntityDefinition.CheckKey(fields, args.Get("key"), args.Get("key-within"), lookup);
         if (keyProblem is not null)
         {
@@ -109,6 +127,32 @@ public sealed partial class CliApp
         if (EntityDefinition.CheckServerDefaults(fields, !args.Flag("no-create")) is { } serverProblem)
         {
             return serverProblem;
+        }
+
+        if (args.Flag("number"))
+        {
+            if (args.Get("number") is not { } numberName)
+            {
+                return "--number takes the name of the field that holds the number, such as --number Number";
+            }
+
+            if (lookup || args.Flag("no-create"))
+            {
+                return lookup ? "a lookup is named by its name: --number does not fit it" : "--number with --no-create: a number is given when a record is created through the module";
+            }
+
+            var (number, numberProblem) = EntityDefinition.NumberFieldOf(numberName);
+            if (numberProblem is not null)
+            {
+                return numberProblem;
+            }
+
+            if (fields.Any(f => string.Equals(f.Name, number!.Name, StringComparison.OrdinalIgnoreCase)))
+            {
+                return $"--number {number!.Name} adds the field {number.Name} itself: remove the --field {number.Name} of your own";
+            }
+
+            fields = [number!, .. fields];
         }
 
         if (fields.Any(f => string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase)))
@@ -138,6 +182,8 @@ public sealed partial class CliApp
             return attachmentsProblem;
         }
 
+        var history = args.Flag("history");
+
         string? web = null;
         if (args.Flag("ui"))
         {
@@ -159,6 +205,17 @@ public sealed partial class CliApp
             return unbuildable;
         }
 
+        // The default is for a new entity: one that is there keeps the plural it was written with.
+        if (args.Get("plural") is null && RecordedPlural(moduleFolder, prefix, module, name) is { } recorded)
+        {
+            plural = recorded;
+        }
+
+        if (history && HistoryProblem(root) is { } historyProblem)
+        {
+            return historyProblem;
+        }
+
         var ns = prefix + "." + module;
         var api = Path.Combine(moduleFolder, ns + ".Api");
         var moduleClass = Path.Combine(api, module + "Module.cs");
@@ -172,6 +229,28 @@ public sealed partial class CliApp
         }
 
         var entity = new EntityDefinition(name, plural, fields, args.Flag("delete"), deletePermission, !args.Flag("no-create"), !args.Flag("no-update"), lookup, lookup ? rows : null, key, keyWithin, owned, args.Flag("delete") && !args.Flag("hard-delete"));
+        // An entity that is there keeps its path: a repeat must write the same files.
+        entity = entity with
+        {
+            Existing = ApiRoute.Of(api, name, plural),
+            ReferredNumbers = fields.Where(static f => f.Reference is not null).Select(f => (f.Reference, Number: EntityDefinition.NumberPropertyOf(moduleFolder, ns, f.Reference!)))
+                .Where(static t => t.Number is not null).DistinctBy(static t => t.Reference).ToDictionary(static t => t.Reference!, static t => t.Number!, StringComparer.Ordinal),
+        };
+        // A new one takes a path that no other module serves, the installed add-ons included.
+        if (!File.Exists(Path.Combine(api, name + "Endpoints.cs")))
+        {
+            var (pathProblem, restored) = await PathProblemAsync(session, args, root, moduleFolder, entity.Route.Segment).ConfigureAwait(false);
+            if (!restored)
+            {
+                return null;
+            }
+
+            if (pathProblem is not null)
+            {
+                return pathProblem;
+            }
+        }
+
         // A reference field needs its target before anything is written: the backend keeps the id as a plain guid, and the screens need the target's list and screens to make a picker.
         IReadOnlyDictionary<string, ReferenceTarget> targets = new Dictionary<string, ReferenceTarget>();
         if (fields.Any(static f => f.Reference is not null))
@@ -226,6 +305,12 @@ public sealed partial class CliApp
             return $"{coded.Name} has values, and the screens of this application's @eolent/web ({WebTool.ApplicationVersion(root)}) cannot show them: they need {WebDefinition.FirstVersion2Release} or later. Raise EolentVersion in Directory.Packages.props, or leave out --ui";
         }
 
+        // An older @eolent/web ignores "readOnly" and would put the number into the create form, which no request takes.
+        if (web is not null && entity.NumberField is not null && WebTool.NumberProblem(WebTool.ApplicationVersion(root)) is { } numberedProblem)
+        {
+            return numberedProblem;
+        }
+
         // An older @eolent/web ignores "long" and would give the list a column of the whole text.
         if (web is not null && fields.Any(static f => f.Group is not null) && WebTool.GroupsProblem(WebTool.ApplicationVersion(root)) is { } groupsProblem)
         {
@@ -248,6 +333,12 @@ public sealed partial class CliApp
         {
             session.Fail(nodeProblem);
             return null;
+        }
+
+        var (bulk, bulkProblem) = args.Flag("bulk") ? BulkShapeOf(moduleFolder, prefix, module, entity) : (null, null);
+        if (bulkProblem is not null)
+        {
+            return bulkProblem;
         }
 
         var (shape, importProblem) = ImportOfNew(session, args, moduleFolder, prefix, module, entity, targets);
@@ -278,8 +369,8 @@ public sealed partial class CliApp
         session.Edit(manifest, "the entity and its permissions", json => ModuleWiring.AddToManifest(json, module, name, plural, entity.Delete, entity.DeletePermission, entity.Create, entity.Update, entity.Owned, entity.SoftDelete));
         AddSecrets(session, moduleClass, manifest, entity);
         AddMirrorNote(session, moduleFolder, entity);
-        var owner = new FilesOwner(prefix, module, name, plural, entity.Delete, entity.SoftDelete);
-        owner = owner with { RowKey = entity.KeyField is { } rowKey && !entity.Lookup ? $"{rowKey.Name} = {EntityGenerator.DistinctValue(rowKey.Type, rowKey.Length)}, " : string.Empty };
+        var owner = new FilesOwner(prefix, module, name, plural, entity.Route, entity.Delete, entity.SoftDelete);
+        owner = owner with { RowKey = EntityDefinition.NumberAssignment(entity.NumberField?.Name) + (entity.KeyField is { } rowKey && !entity.Lookup ? $"{rowKey.Name} = {EntityGenerator.DistinctValue(rowKey.Type, rowKey.Length)}, " : string.Empty) };
         var wiredFiles = attachments && !session.Failed && AddAttachments(session, root, moduleFolder, owner);
         if (session.Failed)
         {
@@ -288,13 +379,37 @@ public sealed partial class CliApp
         }
 
         // The definition for the web project once the entity is wired in, so a failed edit leaves none without the backend it describes.
-        WriteDefinition(session, moduleFolder, module, entity, targets, attachments);
+        WriteDefinition(session, moduleFolder, module, entity, targets, attachments, history, bulk);
+        var historyOwner = history ? HistoryOfNew(moduleFolder, prefix, module, entity, targets) : null;
+        if (historyOwner is not null)
+        {
+            AddHistory(session, root, moduleFolder, historyOwner);
+            if (session.Failed)
+            {
+                return null;
+            }
+
+            if (WebTool.HistoryProblem(WebTool.ApplicationVersion(root)) is { } older)
+            {
+                session.Next.Add(older);
+            }
+        }
         if (shape is not null)
         {
             // The files written above are what the dry run of the import reads.
             var planned = files.ToDictionary(static f => f.Path, static f => f.Text, StringComparer.Ordinal);
             var written = new ModuleFiles(moduleFolder, session.DryRun ? planned : new Dictionary<string, string>(StringComparer.Ordinal));
             AddImport(session, root, written, prefix, module, shape);
+            if (session.Failed)
+            {
+                return null;
+            }
+        }
+
+        if (bulk is not null)
+        {
+            var planned = files.ToDictionary(static f => f.Path, static f => f.Text, StringComparer.Ordinal);
+            AddBulk(session, root, new ModuleFiles(moduleFolder, session.DryRun ? planned : new Dictionary<string, string>(StringComparer.Ordinal)), prefix, module, bulk);
             if (session.Failed)
             {
                 return null;
@@ -320,14 +435,28 @@ public sealed partial class CliApp
             AttachmentsMigration(session, wiredFiles);
         }
 
+        if (historyOwner is not null && !session.Failed)
+        {
+            HistoryNext(session, historyOwner);
+        }
+
         if (shape is not null && !session.Failed)
         {
             ImportNext(session, prefix, module, shape, new ModuleFiles(moduleFolder, new Dictionary<string, string>(StringComparer.Ordinal)));
         }
 
+        if (bulk is not null && !session.Failed)
+        {
+            BulkNext(session, module, bulk);
+            if (web is not null && !WebTool.ShowsBulk(WebTool.ApplicationVersion(root)))
+            {
+                session.Next.Add($"the list of {entity.Name} chooses no rows: the screens of this application's @eolent/web ({WebTool.ApplicationVersion(root)}) do not do that, they need {WebTool.FirstBulkWebVersion} or later");
+            }
+        }
+
         if (web is not null && !session.Failed)
         {
-            await AddWebScreensAsync(session, root, web, moduleFolder, entity).ConfigureAwait(false);
+            await AddWebScreensAsync(session, root, web, moduleFolder, entity.Name).ConfigureAwait(false);
         }
 
         return null;
@@ -335,7 +464,7 @@ public sealed partial class CliApp
 
     /// <summary>What a picker of an entity's own rows needs: none when the entity has no field that names a row.</summary>
     private static ReferenceTarget SelfTarget(EntityDefinition entity)
-        => new(entity.Name, entity.Plural, WebDefinition.ApiPath(entity.Plural), WebDefinition.IdParam(entity.Name), entity.Display?.Wire ?? entity.NameWithoutText!, entity.Lookup);
+        => new(entity.Name, entity.Plural, entity.Route.Segment, entity.Route.IdParam, entity.Display?.Wire ?? entity.NameWithoutText!, entity.Lookup);
 
     /// <summary>
     /// The operations of the manifest come from the endpoints: the module's manifest test rewrites them (and fails by design when it did), a build makes the module carry the new manifest, and the tests
@@ -487,17 +616,56 @@ public sealed partial class CliApp
         return problem is null ? folder : null;
     }
 
+    // The plural an entity that is there was written with: from its definition, or, where that has none, from the read permission in its endpoints.
+    private static string? RecordedPlural(string moduleFolder, string prefix, string module, string entity)
+    {
+        if (!PascalName().IsMatch(entity))
+        {
+            return null;
+        }
+
+        var path = WebDefinition.PathOf(moduleFolder, entity);
+        var endpoints = Path.Combine(moduleFolder, $"{prefix}.{module}.Api", entity + "Endpoints.cs");
+        return (File.Exists(path) ? DefinedPlural(File.ReadAllText(path)) : null)
+            ?? (File.Exists(endpoints) && ReadPermission(module, File.ReadAllText(endpoints)) is { Success: true } said ? said.Groups["plural"].Value : null);
+    }
+
+    private static string? DefinedPlural(string json)
+    {
+        try
+        {
+            using var definition = JsonDocument.Parse(json);
+            return definition.RootElement.ValueKind == JsonValueKind.Object
+                && definition.RootElement.TryGetProperty("plural", out var plural)
+                && plural.ValueKind == JsonValueKind.String
+                && plural.GetString() is { } said
+                && PascalName().IsMatch(said) ? said : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    // `RequirePermission("Module.Plural.Read")` in the endpoints of an entity.
+    internal static Match ReadPermission(string module, string endpoints)
+        => Regex.Match(endpoints, "RequirePermission\\(\"" + Regex.Escape(module) + "\\.(?<plural>[A-Z][A-Za-z0-9]*)\\.Read\"\\)", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+
     /// <summary>
     /// Writes the entity's definition for <c>@eolent/web</c> (docs/plans/web-delegation.md). It is derived from the command line and the targets' definitions, so a repeat with other references (a target whose
     /// definition now exists) replaces it; the entity's own files are what is checked for another definition.
     /// </summary>
-    internal static void WriteDefinition(Session session, string moduleFolder, string module, EntityDefinition entity, IReadOnlyDictionary<string, ReferenceTarget> targets, bool attachments = false)
+    internal static void WriteDefinition(Session session, string moduleFolder, string module, EntityDefinition entity, IReadOnlyDictionary<string, ReferenceTarget> targets, bool attachments = false, bool history = false, BulkShape? bulk = null)
     {
         var path = WebDefinition.PathOf(moduleFolder, entity.Name);
         // The module's folder is src/<Prefix>.<Module> under the application's root.
         var root = Path.GetDirectoryName(Path.GetDirectoryName(Path.GetFullPath(moduleFolder))) ?? moduleFolder;
         // A repeat without --attachments keeps what an earlier run said: the files are still there.
-        var text = WebDefinition.Text(module, entity, targets, WebDefinition.VersionFor(WebTool.ApplicationVersion(root)), attachments || WebDefinition.HasAttachments(path), WebDefinition.HasImport(path));
+        // A list that is there from before has no search beside its filters and pages, so its definition does not say it has.
+        var endpoints = Path.Combine(moduleFolder, Path.GetFileName(moduleFolder) + ".Api", entity.Name + "Endpoints.cs");
+        var search = !File.Exists(endpoints) || File.ReadAllText(endpoints).Contains(entity.Name + "Order.Properties", StringComparison.Ordinal);
+        var text = WebDefinition.Text(module, entity, targets, WebDefinition.VersionFor(WebTool.ApplicationVersion(root)), attachments || WebDefinition.HasAttachments(path), WebDefinition.HasImport(path), search: search, history: WebDefinition.HasHistory(path) || (history && WebTool.HistoryProblem(WebTool.ApplicationVersion(root)) is null),
+            bulk: bulk is null ? WebDefinition.BulkOf(path) : WebDefinition.BulkFields(bulk, entity.ClientFields.Select(static f => f.Wire)));
         if (Session.Differs(path, text))
         {
             session.ReplaceFile(path, text, "the definition of " + entity.Name + " for the web project");
@@ -509,15 +677,18 @@ public sealed partial class CliApp
     }
 
     /// <summary>Writes the screens of an entity into the web project from its definition, with <c>@eolent/web screens</c> (which registers them and never overwrites a file that differs).</summary>
-    internal static async Task AddWebScreensAsync(Session session, string root, string web, string moduleFolder, EntityDefinition entity)
+    internal static async Task AddWebScreensAsync(Session session, string root, string web, string moduleFolder, string entity)
     {
         ArgumentNullException.ThrowIfNull(session);
-        ArgumentNullException.ThrowIfNull(entity);
-        var definition = WebDefinition.PathOf(moduleFolder, entity.Name);
+        var definition = WebDefinition.PathOf(moduleFolder, entity);
         if (await WebTool.RunAsync(session, root, WebTool.ApplicationVersion(root), "screens", "--definition", definition, "--web", web).ConfigureAwait(false))
         {
-            session.Next.Add("eolent web sync   (the screens are typed against the host's API description)");
-            session.Next.Add("cd web && npm run typecheck && npm test");
+            const string sync = "eolent web sync   (the screens are typed against the host's API description)";
+            if (!session.Next.Contains(sync))
+            {
+                session.Next.Add(sync);
+                session.Next.Add("cd web && npm run typecheck && npm test");
+            }
         }
     }
 

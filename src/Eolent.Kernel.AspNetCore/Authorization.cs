@@ -261,6 +261,8 @@ public sealed partial class AuthorizationMiddleware
     [LoggerMessage(Level = LogLevel.Warning, Message = "The audit entry of a denied attempt on {Operation} could not be recorded")]
     private static partial void LogRecorderFailed(ILogger logger, Exception exception, string operation);
 
+    private static IReadOnlyCollection<string> Confirmations(HttpContext context) => AmbientConfirmation.Parse(context.Request.Headers[AmbientConfirmation.Header]);
+
     /// <summary>Checks the endpoint's requirements, then calls the rest of the pipeline.</summary>
     public async Task InvokeAsync(HttpContext context)
     {
@@ -279,6 +281,7 @@ public sealed partial class AuthorizationMiddleware
             using (AmbientCaller.Use(caller))
             using (AmbientEventContext.Use(CallerEvents.ContextOf(caller, resolvedTenant)))
             using (AmbientAuditOperation.Use(operation))
+            using (AmbientConfirmation.Use(Confirmations(context)))
             using (Eolent.Kernel.RecordAccess.AmbientRecordScope.Use(await ResolveRecordScopeAsync(services, caller, resolvedTenant, context.RequestAborted).ConfigureAwait(false)))
             {
                 await _next(context).ConfigureAwait(false);
@@ -332,6 +335,7 @@ public sealed partial class AuthorizationMiddleware
         using (AmbientCaller.Use(caller))
         using (AmbientEventContext.Use(CallerEvents.ContextOf(caller, resolvedTenant)))
         using (AmbientAuditOperation.Use(operation))
+        using (AmbientConfirmation.Use(Confirmations(context)))
         using (Eolent.Kernel.RecordAccess.AmbientRecordScope.Use(await ResolveRecordScopeAsync(services, caller, resolvedTenant, context.RequestAborted).ConfigureAwait(false)))
         {
             try
@@ -370,6 +374,14 @@ public static class EndpointRequirementExtensions
         ArgumentNullException.ThrowIfNull(builder);
         builder.WithMetadata(new RequirePermissionAttribute(permission));
         return builder.AddEndpointFilter(RequireAuthorizationRan);
+    }
+
+    /// <summary>The operation needs <paramref name="permission"/> as well as the one of <see cref="RequirePermission"/>, which it is described with.</summary>
+    public static TBuilder AlsoRequirePermission<TBuilder>(this TBuilder builder, string permission)
+        where TBuilder : IEndpointConventionBuilder
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        return builder.WithMetadata(new AlsoRequiresPermissionAttribute(permission));
     }
 
     /// <summary>The operation needs the boolean feature <paramref name="feature"/> to be on for the tenant (<c>x-eolent-feature</c>); tenant-scoped operations only.</summary>
@@ -435,6 +447,7 @@ public static class AuthorizationExtensions
     public static IApplicationBuilder UseEolentAuthorization(this IApplicationBuilder app)
     {
         ArgumentNullException.ThrowIfNull(app);
+        TenancyApplicationBuilderExtensions.RefuseLoadProgram(app);
         // Check registrations without resolving them: the stores are usually scoped, which the root provider cannot resolve.
         var registered = app.ApplicationServices.GetService<IServiceProviderIsService>()
             ?? throw new InvalidOperationException("The service provider cannot tell which services are registered.");
@@ -467,7 +480,8 @@ public static class AuthorizationExtensions
 
             // Read from the token again instead of relying on the authorization middleware having run: the endpoint answers or fails on its own terms.
             var caller = RequestCaller.Of(context, tenant) ?? throw EolentException.Unauthenticated();
-            var permissions = await services.GetRequiredService<IPermissionChecker>().GetEffectivePermissionsAsync(caller, context.RequestAborted).ConfigureAwait(false);
+            var checker = services.GetRequiredService<IPermissionChecker>();
+            var permissions = checker.Usable(caller, await checker.GetEffectivePermissionsAsync(caller, context.RequestAborted).ConfigureAwait(false));
             var features = await services.GetRequiredService<IFeatureChecker>().GetAllAsync(tenant, context.RequestAborted).ConfigureAwait(false);
             context.Response.Headers.CacheControl = "private, no-store";
 

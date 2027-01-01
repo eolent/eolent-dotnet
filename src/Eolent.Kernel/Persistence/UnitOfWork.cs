@@ -1,10 +1,10 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Eolent.Kernel.Domain;
 using Eolent.Kernel.Events;
+using Eolent.Kernel.Loading;
 using Eolent.Kernel.Outbox;
 
 namespace Eolent.Kernel.Persistence;
@@ -32,6 +32,23 @@ public interface IUnitOfWork
         return work(cancellationToken);
     }
 
+    /// <summary>Whether this unit of work is running a batch (<see cref="ExecuteBatchAsync{T}"/>).</summary>
+    bool InBatch => false;
+
+    /// <summary>
+    /// Runs a whole use case in one transaction of the database's default strength (read committed): for a use case that locks the rows it compares and must then see what others have committed, or that
+    /// saves in steps (the first gives the key the second needs), all or nothing. A transient failure (a deadlock) repeats <paramref name="work"/> from the start with a clean change tracker, as in
+    /// <see cref="ExecuteSerializableAsync{T}"/>. A store with no transactions just runs <paramref name="work"/>.
+    /// </summary>
+    /// <typeparam name="T">What the use case answers.</typeparam>
+    /// <param name="work">The use case; it may commit more than once.</param>
+    /// <param name="cancellationToken">Cancels the work.</param>
+    Task<T> ExecuteInTransactionAsync<T>(Func<CancellationToken, Task<T>> work, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(work);
+        return work(cancellationToken);
+    }
+
     /// <summary>
     /// Runs many items of work, each of them an ordinary use case with its own <see cref="CommitAsync"/>, in one outer unit of work that keeps all of them or none (spec/import.md). Inside it a commit saves but
     /// commits nothing, and the outbox is not woken. When <paramref name="keep"/> answers <c>true</c> for what <paramref name="work"/> returned, everything is committed; otherwise everything is rolled back: no record,
@@ -44,6 +61,12 @@ public interface IUnitOfWork
     /// <param name="cancellationToken">Cancels the work.</param>
     Task<T> ExecuteBatchAsync<T>(Func<IUnitOfWorkBatch, CancellationToken, Task<T>> work, Func<T, bool> keep, CancellationToken cancellationToken)
         => throw new NotSupportedException("This unit of work cannot run a batch: it has no transaction to keep or to roll back.");
+}
+
+// For a load (spec/load.md): items without a savepoint each. An item that fails can then not be undone alone, so the whole batch is lost and the caller runs it again with savepoints.
+internal interface IBatchWithoutSavepoints
+{
+    bool SkipItemSavepoints { set; }
 }
 
 /// <summary>The items of a batch (<see cref="IUnitOfWork.ExecuteBatchAsync{T}"/>).</summary>
@@ -79,6 +102,13 @@ public sealed class UniqueViolationException : Exception
         : base(message, innerException)
     {
     }
+
+    /// <summary>
+    /// The type, the message, the index and the stack, without the inner exception: loggers write an exception with this, and the database's message holds the values that were sent (SQL Server: the taken
+    /// value). The inner exception is still there for code that asks for it.
+    /// </summary>
+    public override string ToString()
+        => $"{GetType().FullName}: {Message} (index {ConstraintName ?? "unknown"}){Environment.NewLine}{StackTrace}";
 
     /// <summary>The unique index or constraint that rejected the save; null when the database did not say.</summary>
     public string? ConstraintName { get; init; }
@@ -138,6 +168,11 @@ public abstract class UnitOfWorkBase : IUnitOfWork
     /// </summary>
     protected virtual IReadOnlyList<EventEnvelope> ChangeEvents() => [];
 
+    /// <summary>
+    /// Those of the events of <see cref="ChangeEvents"/> that hold a value the save computes (the audit entry of a numbered record): built after the numbers are taken. Asked for after <see cref="ChangeEvents"/>.
+    /// </summary>
+    protected virtual IReadOnlyList<DeferredEvent> DeferredChangeEvents() => [];
+
     /// <summary>Called when a commit failed at any point, after its events were dropped; a store clears state that it set up for the save.</summary>
     protected virtual void AfterCommitFailed()
     {
@@ -167,7 +202,17 @@ public abstract class UnitOfWorkBase : IUnitOfWork
     }
 
     /// <inheritdoc />
+    public virtual bool InBatch => false;
+
+    /// <inheritdoc />
     public virtual Task<T> ExecuteSerializableAsync<T>(Func<CancellationToken, Task<T>> work, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(work);
+        return work(cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public virtual Task<T> ExecuteInTransactionAsync<T>(Func<CancellationToken, Task<T>> work, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(work);
         return work(cancellationToken);
@@ -201,17 +246,33 @@ public abstract class UnitOfWorkBase : IUnitOfWork
             await _domainEvents.DispatchAsync(TrackedAggregates, cancellationToken).ConfigureAwait(false);
             await BeforeSaveAsync(cancellationToken).ConfigureAwait(false);
             var messages = new List<OutboxMessage>();
-            foreach (var envelope in _outbox.Pending)
+            List<DeferredEvent> deferred = [];
+            // A load publishes nothing (spec/load.md section 6): the events of the module are dropped, and no audit entry per record is made. The load records its own entry outside the scope.
+            if (!LoadScope.IsActive)
             {
-                messages.Add(OutboxMessage.For(envelope, Now));
+                foreach (var envelope in _outbox.Pending)
+                {
+                    messages.Add(OutboxMessage.For(envelope, Now));
+                }
+
+                foreach (var envelope in ChangeEvents())
+                {
+                    messages.Add(OutboxMessage.For(envelope, Now));
+                }
+
+                deferred = [.. _outbox.Deferred, .. DeferredChangeEvents()];
+            }
+            else if (LoadScope.Current!.Audited)
+            {
+                // A change a load makes over a person's record has its audit entry, and nothing else.
+                foreach (var envelope in ChangeEvents())
+                {
+                    messages.Add(OutboxMessage.For(envelope, Now));
+                }
+
+                deferred = [.. DeferredChangeEvents()];
             }
 
-            foreach (var envelope in ChangeEvents())
-            {
-                messages.Add(OutboxMessage.For(envelope, Now));
-            }
-
-            var deferred = _outbox.Deferred.ToList();
             await SaveAsync(messages, deferred, cancellationToken).ConfigureAwait(false);
             _outbox.Clear();
             if (!HoldsSignal && (messages.Count > 0 || deferred.Count > 0))

@@ -2,13 +2,14 @@ using System;
 using Eolent.Jobs.Domain;
 using Eolent.Kernel.Data;
 using Eolent.Kernel.Jobs;
+using Eolent.Kernel.Loading;
 using Microsoft.EntityFrameworkCore;
 
 namespace Eolent.Jobs.Infrastructure;
 
 // The rows of the scheduler. They hold the runs, locks and schedule states of every tenant and of the host (tenant key = the nil UUID), because the unique key of a run must be the same for both and
 // the scheduler reads across tenants; so they are not ITenantScoped, and they are internal: only the store and JobRunQueries of this assembly read them, and the API's reads filter by the tenant key.
-internal sealed class JobRunRow
+internal sealed class JobRunRow : IOutboundRow
 {
     public Guid Id { get; set; }
 
@@ -17,6 +18,11 @@ internal sealed class JobRunRow
     public Guid TenantKey { get; set; }
 
     public DateTimeOffset ScheduledAt { get; set; }
+
+    // The run's own id for an entry of a queued job and the nil UUID otherwise: it keeps two entries added at one instant apart in the unique index of occurrences.
+    public Guid EntryId { get; set; }
+
+    public string? Key { get; set; }
 
     public JobTrigger Trigger { get; set; }
 
@@ -48,7 +54,7 @@ internal sealed class JobRunRow
 }
 
 // The overlap lock: a row exists while a run of the job under the tenant key is queued, running or waiting for a retry (spec/jobs.md section 4, "No overlap").
-internal sealed class JobActiveRow
+internal sealed class JobActiveRow : IOutboundRow
 {
     public string Job { get; set; } = string.Empty;
 
@@ -90,6 +96,7 @@ public sealed class JobsModel : IModuleModel
             entity.HasKey(static e => e.Id);
             entity.Property(static e => e.Id).ValueGeneratedNever();
             entity.Property(static e => e.Job).HasMaxLength(NameLength).IsRequired();
+            entity.Property(static e => e.Key).HasMaxLength(IJobEntries.MaxKeyLength);
             entity.Property(static e => e.Trigger).HasConversion<string>().HasMaxLength(16).IsRequired();
             entity.Property(static e => e.StartedByType).HasMaxLength(16);
 
@@ -102,9 +109,10 @@ public sealed class JobsModel : IModuleModel
             entity.Property(static e => e.Traceparent).HasMaxLength(64);
             entity.Property(static e => e.IdempotencyKey).HasMaxLength(255);
 
-            // The claim: one run per occurrence, however many instances race for it.
-            entity.HasIndex(static e => new { e.Job, e.TenantKey, e.ScheduledAt }).IsUnique().HasDatabaseName("ux_eolent_job_runs_occurrence");
+            // The claim: one run per occurrence, however many instances race for it. Entries of queued jobs are never joined by it (EntryId).
+            entity.HasIndex(static e => new { e.Job, e.TenantKey, e.ScheduledAt, e.EntryId }).IsUnique().HasDatabaseName("ux_eolent_job_runs_occurrence");
             entity.HasIndex(static e => new { e.Status, e.NextAttemptAt });
+            entity.HasIndex(static e => new { e.TenantKey, e.Status, e.NextAttemptAt });
             entity.HasIndex(static e => new { e.TenantKey, e.ScheduledAt });
             entity.HasIndex(static e => e.FinishedAt);
         });

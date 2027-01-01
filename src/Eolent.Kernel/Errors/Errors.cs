@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace Eolent.Kernel.Errors;
 
@@ -160,6 +161,9 @@ public sealed class ConcurrencyConflictException : EolentException
 /// <param name="Arguments">The named arguments of the item's message.</param>
 public sealed record ValidationItem(string Code, string? BodyPath = null, string? Parameter = null, IReadOnlyDictionary<string, object?>? Arguments = null)
 {
+    /// <summary>The key of a warning that the caller may confirm (spec/warnings.md), sent as <c>confirm</c>; null for an error.</summary>
+    public string? Confirm { get; init; }
+
     /// <summary>The value is missing.</summary>
     public static ValidationItem Required(string bodyPath) => new("Eolent.Validation.Required", bodyPath);
 
@@ -182,7 +186,8 @@ public sealed class EolentValidationException : EolentException
     {
         ArgumentNullException.ThrowIfNull(items);
         ArgumentOutOfRangeException.ThrowIfZero(items.Count);
-        Items = items;
+        // Where the list is cut, the errors stay (spec/warnings.md section 2).
+        Items = items.Any(static i => i.Confirm is not null) ? [.. items.OrderBy(static i => i.Confirm is null ? 0 : 1)] : items;
     }
 
     /// <summary>Creates the error with a message for the log.</summary>
@@ -237,4 +242,49 @@ public sealed class EolentPermissionNotHeldException : EolentException
 
     /// <summary>One item per permission that the caller does not hold.</summary>
     public IReadOnlyList<ValidationItem> Items { get; }
+}
+
+/// <summary>
+/// <c>409 Eolent.RefusedByDatabase</c> (spec/error-format.md section 4b): a rule of an existing database, which another application owns, refused a write to a table of an imported entity, and nothing was written.
+/// The answer says no more than that. The database's message is not kept: it may hold the values that were sent.
+/// </summary>
+public sealed class DatabaseRefusedException : EolentException
+{
+    /// <summary>Creates the exception.</summary>
+    public DatabaseRefusedException(string errorCode, string? tableName, string? constraintName)
+        : base("Eolent.RefusedByDatabase", 409, $"The existing database refused a write: error {errorCode}, constraint {constraintName ?? "(not given)"}, table {tableName ?? "(not given)"}.")
+    {
+        ErrorCode = errorCode;
+        TableName = tableName;
+        ConstraintName = constraintName;
+    }
+
+    /// <summary>Creates the exception.</summary>
+    public DatabaseRefusedException()
+        : this("(not given)", null, null)
+    {
+    }
+
+    /// <summary>Creates the exception.</summary>
+    public DatabaseRefusedException(string message)
+        : base("Eolent.RefusedByDatabase", 409, message)
+    {
+        ErrorCode = "(not given)";
+    }
+
+    /// <summary>Creates the exception.</summary>
+    public DatabaseRefusedException(string message, Exception innerException)
+        : base("Eolent.RefusedByDatabase", 409, message, innerException)
+    {
+        ErrorCode = "(not given)";
+    }
+
+    /// <summary>The database's code of the error: the SQLSTATE on PostgreSQL, the error number on SQL Server.</summary>
+    public string ErrorCode { get; }
+
+    /// <summary>The table, where the database names it apart from a text that may hold values.</summary>
+    public string? TableName { get; }
+
+    /// <summary>The constraint, where the database names it apart from a text that may hold values.</summary>
+    public string? ConstraintName { get; }
 }

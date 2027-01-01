@@ -104,6 +104,13 @@ public sealed class EolentResponseSchemaAttribute : Attribute
     public System.Text.Json.Nodes.JsonObject Schema { get; }
 }
 
+// A request body whose schema is written by the kernel, because it is narrower than a type of the module (the listed properties of change-many).
+[AttributeUsage(AttributeTargets.Method)]
+internal sealed class EolentRequestSchemaAttribute(System.Text.Json.Nodes.JsonObject schema) : Attribute
+{
+    public System.Text.Json.Nodes.JsonObject Schema { get; } = schema;
+}
+
 /// <summary>Declares operations.</summary>
 public static class EolentOperationExtensions
 {
@@ -128,6 +135,15 @@ public static class EolentOperationExtensions
         return builder;
     }
 
+    /// <summary>Marks a read of records that another application also writes (<c>x-eolent-imported</c>, hub ADR 0018): a client says that its changes are not in the history.</summary>
+    public static TBuilder EolentImported<TBuilder>(this TBuilder builder)
+        where TBuilder : IEndpointConventionBuilder
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        builder.WithMetadata(new EolentImportedAttribute());
+        return builder;
+    }
+
     /// <summary>Declares a list operation: <paramref name="spec"/> says what it filters and sorts by.</summary>
     public static TBuilder EolentList<TBuilder>(this TBuilder builder, ListQuerySpec spec)
         where TBuilder : IEndpointConventionBuilder
@@ -136,4 +152,10 @@ public static class EolentOperationExtensions
         builder.WithMetadata(new EolentListAttribute(spec));
         return builder;
     }
+}
+
+/// <summary>Marks the operation as a read of imported records.</summary>
+[AttributeUsage(AttributeTargets.Method)]
+public sealed class EolentImportedAttribute : Attribute
+{
 }

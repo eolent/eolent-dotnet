@@ -7,6 +7,7 @@ using Eolent.Jobs.Application;
 using Eolent.Jobs.Domain;
 using Eolent.Kernel.Data;
 using Eolent.Kernel.Jobs;
+using Eolent.Kernel.Loading;
 using Eolent.Kernel.Tenants;
 using Microsoft.EntityFrameworkCore;
 
@@ -121,10 +122,65 @@ public sealed class EfJobRunWriter : IJobRunWriter
     public void AddRun(JobRun run, string? idempotencyKey = null)
     {
         ArgumentNullException.ThrowIfNull(run);
+        // A load queues no job (spec/load.md section 6).
+        if (LoadScope.IsActive)
+        {
+            return;
+        }
+
         var row = EfJobRunStore.Row(run);
         row.IdempotencyKey = idempotencyKey;
         _context.Add(row);
         _context.Add(new JobActiveRow { Job = run.Job, TenantKey = run.TenantKey, RunId = run.Id });
+    }
+
+    /// <inheritdoc />
+    public void AddEntry(JobRun run)
+    {
+        ArgumentNullException.ThrowIfNull(run);
+        // A load adds no entry (spec/jobs.md section 9).
+        if (!LoadScope.IsActive)
+        {
+            _context.Add(EfJobRunStore.Row(run));
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> RequeueAsync(Guid tenantKey, Guid id, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        var row = await _context.Set<JobRunRow>()
+            .SingleOrDefaultAsync(r => r.TenantKey == tenantKey && r.Id == id && r.Trigger == JobTrigger.Queue && r.Status == JobRunStatus.Failed, cancellationToken).ConfigureAwait(false);
+        if (row is null)
+        {
+            return false;
+        }
+
+        Requeue(row, now);
+        return true;
+    }
+
+    /// <inheritdoc />
+    public async Task<int> RequeueFailedAsync(string job, Guid tenantKey, DateTimeOffset failedBy, DateTimeOffset now, int batch, CancellationToken cancellationToken)
+    {
+        var rows = await _context.Set<JobRunRow>()
+            .Where(r => r.TenantKey == tenantKey && r.Job == job && r.Trigger == JobTrigger.Queue && r.Status == JobRunStatus.Failed && r.FinishedAt <= failedBy)
+            .OrderBy(static r => r.FinishedAt).ThenBy(static r => r.Id)
+            .Take(batch)
+            .ToListAsync(cancellationToken).ConfigureAwait(false);
+        rows.ForEach(row => Requeue(row, now));
+        return rows.Count;
+    }
+
+    // A new set of attempts, counted from the first; the id and the key stay.
+    private static void Requeue(JobRunRow row, DateTimeOffset now)
+    {
+        row.Status = JobRunStatus.Queued;
+        row.Attempt = 0;
+        row.NextAttemptAt = now;
+        row.StartedAt = null;
+        row.FinishedAt = null;
+        row.Error = null;
+        row.Traceparent = null;
     }
 
     /// <inheritdoc />

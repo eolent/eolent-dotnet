@@ -60,6 +60,21 @@
       "parent": "Registers.Tickets"
     },
     {
+      "name": "Registers.Tickets.Delete",
+      "displayName": "Delete tickets",
+      "parent": "Registers.Tickets"
+    },
+    {
+      "name": "Registers.Tickets.DeleteMany",
+      "displayName": "Delete several tickets at once",
+      "parent": "Registers.Tickets"
+    },
+    {
+      "name": "Registers.Tickets.ChangeMany",
+      "displayName": "Change several tickets at once",
+      "parent": "Registers.Tickets"
+    },
+    {
       "name": "Registers.Tickets.ReadAll",
       "displayName": "Read every ticket",
       "parent": "Registers.Tickets"
@@ -89,7 +104,8 @@
         "rule": "person",
         "readAll": "Registers.Tickets.ReadAll",
         "writeAll": "Registers.Tickets.WriteAll"
-      }
+      },
+      "bulk": true
     }
   ],
   "errors": [
@@ -206,6 +222,33 @@
       "path": "/api/v1/tickets",
       "description": "Create a ticket; its owner is the caller.",
       "permission": "Registers.Tickets.Create",
+      "tenancy": "tenantScoped",
+      "entity": "Ticket"
+    },
+    {
+      "operationId": "registersTicketsChangeMany",
+      "method": "POST",
+      "path": "/api/v1/tickets/actions/change-many",
+      "description": "Give several records the same values, all of them or none. A wrong record is reported in errors, with 200.",
+      "permission": "Registers.Tickets.ChangeMany",
+      "tenancy": "tenantScoped",
+      "entity": "Ticket"
+    },
+    {
+      "operationId": "registersTicketsDeleteMany",
+      "method": "POST",
+      "path": "/api/v1/tickets/actions/delete-many",
+      "description": "Delete several records, all of them or none. A wrong record is reported in errors, with 200.",
+      "permission": "Registers.Tickets.DeleteMany",
+      "tenancy": "tenantScoped",
+      "entity": "Ticket"
+    },
+    {
+      "operationId": "registersTicketsDelete",
+      "method": "DELETE",
+      "path": "/api/v1/tickets/{ticketId}",
+      "description": "Delete a ticket for good.",
+      "permission": "Registers.Tickets.Delete",
       "tenancy": "tenantScoped",
       "entity": "Ticket"
     },

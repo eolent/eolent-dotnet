@@ -31,6 +31,10 @@ There is no Contracts project: other modules start a job through the kernel's `I
 
 `tests/Eolent.Jobs.Tests` (the manifest operations). What the database enforces, and the scheduler with two instances and a stopped one, are `tests/Shared/JobsContract/JobsDataContract.cs`, run on PostgreSQL and SQL Server by the data test projects (Docker). The scheduler's logic is tested in the kernel with an in-memory store and a clock the test moves. The HTTP operations are checked end to end by the hub's conformance suite against the minimal sample.
 
+## Queued jobs
+
+`JobEntries : IJobEntries` (Application) adds an entry without a lock row (`IJobRunWriter.AddEntry`; a load adds none). `EfJobRunStore.GetDueEntryTenantsAsync` and `GetDueEntriesAsync` are what the scheduler reads; `GetDueAsync` never returns an entry. A retry by a person is a change through the unit of work (`Status` and `Attempt` are concurrency tokens, so two retries of one entry give one success and one `409`).
+
 ## Soft delete purge
 
 `Jobs.SoftDelete.Purge` (host, daily 04:00 UTC, run permission `Jobs.HostSoftDelete.Purge`) removes soft-deleted records older than the setting `Jobs.SoftDelete.RetentionDays` (global, default 30; see hub ADR 0039). `SoftDeletePurgeJob` calls `ISoftDeletePurger` (Application); `EfSoftDeletePurger` (Infrastructure) walks the model's `ISoftDeletable` entities per tenant, 500 rows a batch, as the system, with a purge scope so the deletion handlers run. `SettingsSoftDeleteRetention` is the `ISoftDeleteRetention` of the kernel's unit of work: a period of `0` makes a delete a purge at once.

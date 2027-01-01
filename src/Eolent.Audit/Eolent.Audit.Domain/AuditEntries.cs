@@ -39,6 +39,12 @@ public abstract class AuditRecord : IAppendOnly
     /// <summary>The id of the resource.</summary>
     public string? ResourceId { get; set; }
 
+    /// <summary>The type of the record that a line belongs to (spec/lines.md section 8).</summary>
+    public string? ParentType { get; set; }
+
+    /// <summary>The id of the record that a line belongs to.</summary>
+    public string? ParentId { get; set; }
+
     /// <summary>The trace id of the request or job.</summary>
     public string TraceId { get; set; } = string.Empty;
 

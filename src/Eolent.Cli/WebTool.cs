@@ -75,6 +75,29 @@ internal static partial class WebTool
     /// <summary>The first @eolent/web with <c>soft-delete</c>, which brings written screens to the soft delete.</summary>
     internal const string FirstSoftDeleteScreensRelease = "0.2.0-alpha.21";
 
+    /// <summary>The first @eolent/web whose list chooses rows (<c>bulk</c> of the definition); an older one ignores it, and its screens are those without it.</summary>
+    internal const string FirstBulkWebVersion = "0.2.0-alpha.21";
+
+    /// <summary>Whether @eolent/web of <paramref name="version"/> (or the package of <c>EOLENT_WEB_PACKAGE</c>) writes screens that choose rows.</summary>
+    internal static bool ShowsBulk(string version)
+        => Environment("EOLENT_WEB_PACKAGE") is { Length: > 0 } || !IsOlder(version, FirstBulkWebVersion);
+
+    /// <summary>The first @eolent/web whose screens show and edit the lines of a record (<c>lines</c> of the definition); an older one ignores them.</summary>
+    internal const string FirstLinesWebVersion = "0.2.0-alpha.21";
+
+    /// <summary>Why the screens of a record with lines cannot be written with @eolent/web of <paramref name="version"/> (no <c>EOLENT_WEB_PACKAGE</c>); null when they can.</summary>
+    internal static string? LinesProblem(string version)
+        => Environment("EOLENT_WEB_PACKAGE") is not { Length: > 0 } && IsOlder(version, FirstLinesWebVersion)
+            ? $"--ui of lines writes the record's screens with its lines, and the screens of this application's @eolent/web ({version}) would leave them out: they need {FirstLinesWebVersion} or later. Raise EolentVersion in Directory.Packages.props, or leave out --ui"
+            : null;
+
+    /// <summary>The first @eolent/web with <c>import</c>, which puts Import from Excel into written screens.</summary>
+    internal const string FirstImportScreensRelease = "0.2.0-alpha.21";
+
+    /// <summary>Whether @eolent/web of <paramref name="version"/> (or the package of <c>EOLENT_WEB_PACKAGE</c>) has <c>import</c>.</summary>
+    internal static bool CanAddImportButton(string version)
+        => Environment("EOLENT_WEB_PACKAGE") is { Length: > 0 } || !IsOlder(version, FirstImportScreensRelease);
+
     /// <summary>The first @eolent/web that keeps a long text out of the list and shows it in a textarea.</summary>
     internal const string FirstLongTextWebVersion = "0.2.0-alpha.21";
 
@@ -84,8 +107,26 @@ internal static partial class WebTool
             ? $"{field} is a long text, and the screens of this application's @eolent/web ({version}) would give the list a column of it: they need {FirstLongTextWebVersion} or later. Raise EolentVersion in Directory.Packages.props, or leave out --ui"
             : null;
 
+    /// <summary>The first @eolent/web that keeps a read-only field out of the forms.</summary>
+    internal const string FirstReadOnlyWebVersion = "0.2.0-alpha.21";
+
+    /// <summary>Why the screens of a numbered entity cannot be written with @eolent/web of <paramref name="version"/> (no <c>EOLENT_WEB_PACKAGE</c>); null when they can.</summary>
+    internal static string? NumberProblem(string version)
+        => Environment("EOLENT_WEB_PACKAGE") is not { Length: > 0 } && IsOlder(version, FirstReadOnlyWebVersion)
+            ? $"--number makes a read-only field, and the screens of this application's @eolent/web ({version}) would put it into the create form: they need {FirstReadOnlyWebVersion} or later. Raise EolentVersion in Directory.Packages.props, or leave out --ui"
+            : null;
+
     /// <summary>The first @eolent/web that shows the groups of a definition.</summary>
     internal const string FirstFieldGroupsWebVersion = "0.2.0-alpha.21";
+
+    /// <summary>The first @eolent/web that reads <c>"history": true</c> of a definition; an older one refuses a definition with a property it does not know.</summary>
+    internal const string FirstHistoryWebVersion = "0.2.0-alpha.21";
+
+    /// <summary>Why the definition of the screens of <paramref name="version"/> cannot say that an entity has a history (no <c>EOLENT_WEB_PACKAGE</c>); null when it can.</summary>
+    internal static string? HistoryProblem(string version)
+        => Environment("EOLENT_WEB_PACKAGE") is not { Length: > 0 } && IsOlder(version, FirstHistoryWebVersion)
+            ? $"the definition for the web project does not say \"history\": true, because this application's @eolent/web ({version}) cannot show a history: the screens need {FirstHistoryWebVersion} or later. After you raise EolentVersion in Directory.Packages.props, run eolent history add again"
+            : null;
 
     /// <summary>Why the screens with groups of fields cannot be written with @eolent/web of <paramref name="version"/> (no <c>EOLENT_WEB_PACKAGE</c>); null when they can.</summary>
     internal static string? GroupsProblem(string version)
@@ -240,6 +281,12 @@ internal static partial class WebTool
             session.Record(step);
         }
 
+        // Of the tool's next steps only the words it could not translate are passed on, and only after a run that succeeded: the others this command says itself.
+        foreach (var next in (error is null ? report?.Next ?? [] : []).Where(static next => next.Contains("toTranslate", StringComparison.Ordinal)))
+        {
+            session.Next.Add(next);
+        }
+
         if (error is not null)
         {
             session.Fail(error);
@@ -248,7 +295,7 @@ internal static partial class WebTool
         return error is null;
     }
 
-    private sealed record ToolReport(bool Ok, string? Error, IReadOnlyList<ReportStep> Steps);
+    private sealed record ToolReport(bool Ok, string? Error, IReadOnlyList<ReportStep> Steps, IReadOnlyList<string> Next);
 
     // The JSON report is the first value on stdout; the runner gives stdout and then stderr as one text, so the value is read from its first brace and whatever follows it is ignored.
     private static ToolReport? Report(string output)
@@ -280,7 +327,10 @@ internal static partial class WebTool
                     Text(s, "status") ?? "done",
                     Text(s, "detail"))).ToList()
                 : [];
-            return new ToolReport(ok.GetBoolean(), Text(root, "error"), steps);
+            var next = root.TryGetProperty("next", out var lines) && lines.ValueKind == JsonValueKind.Array
+                ? lines.EnumerateArray().Where(static l => l.ValueKind == JsonValueKind.String).Select(static l => l.GetString()!).ToList()
+                : [];
+            return new ToolReport(ok.GetBoolean(), Text(root, "error"), steps, next);
         }
     }
 

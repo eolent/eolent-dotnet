@@ -68,6 +68,19 @@ public static class EolentPreconditions
         }
     }
 
+    /// <summary>
+    /// The check of <see cref="CheckIfMatch"/> for a version that came in a body, as in the operations over several records (spec/many-rows.md), where there is no header for each.
+    /// </summary>
+    /// <exception cref="EolentException">412 when it is not the current version.</exception>
+    public static void CheckVersion(IVersioned current, string version)
+    {
+        ArgumentNullException.ThrowIfNull(current);
+        if (!string.Equals(current.Version, version, StringComparison.Ordinal))
+        {
+            throw EolentException.PreconditionFailed();
+        }
+    }
+
     private static readonly HashSet<string> ReservedQueryNames = new(["limit", "cursor", "sort", "includeTotal", "q"], StringComparer.Ordinal);
 
     /// <summary>

@@ -65,6 +65,9 @@ public sealed class JobDefinition
     /// <summary>The job's tenancy.</summary>
     public JobTenancy Tenancy => Manifest.Tenancy;
 
+    /// <summary>Whether it is a queued job, which works through entries (spec/jobs.md section 9).</summary>
+    public bool IsQueue => Manifest.Queue;
+
     /// <summary>The schedule, or null when the job runs only when started.</summary>
     public JobSchedule? Schedule { get; }
 

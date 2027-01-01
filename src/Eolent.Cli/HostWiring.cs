@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace Eolent.Cli;
@@ -95,6 +96,73 @@ internal static class HostWiring
     public static string AddEndpointMapping(string code, string module) =>
         InsertStatement(code, $"app.MapEolent{module}();", OperationsAnchor, "app.MapEolent");
 
+    /// <summary>True for a host that issues its own tokens and serves no access endpoint yet, in <c>Program.cs</c> or in another file of the host's project: a second mapping of the path would answer no request.</summary>
+    public static bool NeedsAccessEndpoint(string program)
+    {
+        if (!File.Exists(program))
+        {
+            return false;
+        }
+
+        var folder = Path.GetDirectoryName(program)!;
+        var sources = Directory.EnumerateFiles(folder, "*.cs", SearchOption.AllDirectories)
+            .Where(f => Path.GetRelativePath(folder, f).Split(Path.DirectorySeparatorChar)[0] is not ("bin" or "obj"))
+            .Select(File.ReadAllText)
+            .ToList();
+        bool Has(string call) => sources.Any(s => s.Contains(call, StringComparison.Ordinal));
+        return Has("AddEolentOwnTokens") && !Has("MapEolentAccess") && !Has("MapEolentIdentity");
+    }
+
+    /// <summary>The module name of a manifest that lists the access endpoint; null for one that does not, or cannot be read.</summary>
+    public static string? AccessKey(string manifest)
+    {
+        if (!File.Exists(manifest))
+        {
+            return null;
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(File.ReadAllText(manifest));
+            var listed = document.RootElement.TryGetProperty("operations", out var operations)
+                && operations.EnumerateArray().Any(static o => o.TryGetProperty("path", out var path) && path.GetString() == "/api/v1/me/access");
+            return listed && document.RootElement.TryGetProperty("name", out var name) ? name.GetString() : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Adds <c>app.MapEolentAccess("key");</c> beside the other mappings.</summary>
+    public static string AddAccessEndpoint(string code, string key) =>
+        InsertStatement(AddUsing(code, "Eolent.Kernel.AspNetCore"), $"app.MapEolentAccess(\"{key}\");", OperationsAnchor, "app.MapEolent");
+
+    /// <summary>Maps the access endpoint in the module's manifest test too: it is an operation of the manifest.</summary>
+    public static string AddAccessEndpointToTest(string code, string module, string key)
+    {
+        ArgumentNullException.ThrowIfNull(code);
+        // A second run of a command that asks for this changes nothing.
+        if (code.Contains($".MapEolentAccess(\"{key}\");", StringComparison.Ordinal))
+        {
+            return code;
+        }
+
+        var lines = code.Split('\n').ToList();
+        var newline = code.Contains("\r\n", StringComparison.Ordinal) ? "\r" : string.Empty;
+        for (var at = lines.Count - 1; at >= 0; at--)
+        {
+            var line = lines[at].Trim();
+            var suffix = $".MapEolent{module}();";
+            if (line.EndsWith(suffix, StringComparison.Ordinal))
+            {
+                lines.Insert(at + 1, Indent(lines[at]) + line[..^suffix.Length] + $".MapEolentAccess(\"{key}\");" + newline);
+            }
+        }
+
+        return AddUsing(string.Join('\n', lines), "Eolent.Kernel.AspNetCore");
+    }
+
     private static string InsertStatement(string code, string statement, string anchor, string siblingStart)
     {
         ArgumentNullException.ThrowIfNull(code);
@@ -155,6 +223,34 @@ internal static class HostWiring
     {
         ArgumentNullException.ThrowIfNull(code);
         return AddUsing(InsertStatement(code, "modules.AddModule(new FilesModule(builder.Configuration));", ModulesAnchor, "modules.AddModule("), "Eolent.Files.Api");
+    }
+
+    /// <summary>The line of the template's Dockerfile that installs what the host's image needs.</summary>
+    public const string AlpinePackages = "RUN apk add --no-cache krb5-libs";
+
+    /// <summary>Puts the Kafka module into a host of the template.</summary>
+    public static string AddKafka(string code)
+    {
+        ArgumentNullException.ThrowIfNull(code);
+        return AddUsing(InsertStatement(code, "modules.AddModule(new KafkaModule(builder.Configuration));", ModulesAnchor, "modules.AddModule("), "Eolent.Kafka");
+    }
+
+    /// <summary>Installs the SASL library of the Kafka client in the image, after <see cref="AlpinePackages"/>.</summary>
+    public static string AddKafkaImagePackage(string dockerfile)
+    {
+        ArgumentNullException.ThrowIfNull(dockerfile);
+        const string Line = "RUN apk add --no-cache libsasl";
+        if (dockerfile.Contains(Line, StringComparison.Ordinal))
+        {
+            return dockerfile;
+        }
+
+        var lines = dockerfile.Split('\n').ToList();
+        var after = lines.FindIndex(static l => l.TrimStart().StartsWith(AlpinePackages, StringComparison.Ordinal));
+        var newline = dockerfile.Contains("\r\n", StringComparison.Ordinal) ? "\r" : string.Empty;
+        lines.Insert(after + 1, "# The native library of the Kafka client (Eolent.Kafka) loads the Cyrus SASL library." + newline);
+        lines.Insert(after + 2, Line + newline);
+        return string.Join('\n', lines);
     }
 
     /// <summary>

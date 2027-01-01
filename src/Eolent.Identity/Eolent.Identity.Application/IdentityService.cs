@@ -513,7 +513,7 @@ public sealed class IdentityService : IPrincipalLookup, IPrincipalDirectory
             // A permission that no module declares does not exist; one of host scope cannot be in a tenant role (spec/permissions.md section 2).
             if (_catalog.FindPermission(request.Permissions[i]) is not { Scope: PermissionScope.Tenant })
             {
-                items.Add(new ValidationItem("Eolent.Validation.UnknownValue", $"permissions/{i.ToString(CultureInfo.InvariantCulture)}"));
+                items.Add(new ValidationItem("Eolent.Validation.UnknownValue", $"/permissions/{i.ToString(CultureInfo.InvariantCulture)}"));
             }
         }
 
@@ -523,7 +523,7 @@ public sealed class IdentityService : IPrincipalLookup, IPrincipalDirectory
         }
 
         // What is asked for must be held by the caller, whether or not the role has it already (the check does not depend on what exists).
-        await RequireHeldAsync(request.Permissions, [.. request.Permissions.Select(static (_, i) => $"permissions/{i.ToString(CultureInfo.InvariantCulture)}")], cancellationToken).ConfigureAwait(false);
+        await RequireHeldAsync(request.Permissions, [.. request.Permissions.Select(static (_, i) => $"/permissions/{i.ToString(CultureInfo.InvariantCulture)}")], cancellationToken).ConfigureAwait(false);
         var held = (await _store.GetGrantsAsync(role.Id, cancellationToken).ConfigureAwait(false)).Select(static g => g.Permission).ToHashSet(StringComparer.Ordinal);
         var now = _time.GetUtcNow();
         var added = false;
@@ -570,7 +570,7 @@ public sealed class IdentityService : IPrincipalLookup, IPrincipalDirectory
         EnsureNotEveryone(role);
         if (role.IsAdministrator && user.Kind != PrincipalKinds.User)
         {
-            throw new EolentValidationException([new ValidationItem("Eolent.Validation.UnknownValue", "roleId")]);
+            throw new EolentValidationException([new ValidationItem("Eolent.Validation.UnknownValue", "/roleId")]);
         }
 
         // Giving a role gives all its permissions: the caller must hold every one (the administrator role: every tenant permission, so in practice only an administrator).
@@ -716,14 +716,18 @@ public sealed class IdentityService : IPrincipalLookup, IPrincipalDirectory
         => SeedAsync(principalId, email, administrator, permissions, disabled: false, cancellationToken);
 
     /// <summary>The same, and with <paramref name="disabled"/> the user is created disabled (a person of a conformance run whose token still verifies and who is refused with 403).</summary>
-    public async Task SeedAsync(Guid principalId, string email, bool administrator, IReadOnlyCollection<string> permissions, bool disabled, CancellationToken cancellationToken)
+    public Task SeedAsync(Guid principalId, string email, bool administrator, IReadOnlyCollection<string> permissions, bool disabled, CancellationToken cancellationToken)
+        => SeedAsync(principalId, email, displayName: null, administrator, permissions, disabled, cancellationToken);
+
+    /// <summary>The same, and with a display name for a user that the seed creates.</summary>
+    public async Task SeedAsync(Guid principalId, string email, string? displayName, bool administrator, IReadOnlyCollection<string> permissions, bool disabled, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(permissions);
         var now = _time.GetUtcNow();
         var principal = await _store.GetPrincipalAsync(principalId, cancellationToken).ConfigureAwait(false);
         if (principal is null)
         {
-            principal = new Principal { Id = principalId, Email = email.Trim().ToLowerInvariant(), Status = disabled ? PrincipalStatus.Disabled : PrincipalStatus.Active, Source = PrincipalSources.Seed, CreatedAt = now, UpdatedAt = now };
+            principal = new Principal { Id = principalId, Email = email.Trim().ToLowerInvariant(), DisplayName = Clean(displayName), Status = disabled ? PrincipalStatus.Disabled : PrincipalStatus.Active, Source = PrincipalSources.Seed, CreatedAt = now, UpdatedAt = now };
             _store.AddPrincipal(principal);
         }
         else if (disabled && principal.Status != PrincipalStatus.Disabled)

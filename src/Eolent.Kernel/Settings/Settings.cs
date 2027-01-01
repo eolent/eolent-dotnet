@@ -300,6 +300,12 @@ internal sealed partial class SettingsService : ISettings
             throw new EolentValidationException([new ValidationItem("Eolent.Validation.Invalid", "/value")]);
         }
 
+        // spec/content-languages.md section 2: a list with a tag that is not well formed, or with a tag twice, is refused.
+        if (name == Translations.ContentLanguages.SettingName)
+        {
+            Translations.ContentLanguages.Require(element.GetString());
+        }
+
         if (setting.ValueType == ManifestValueType.Secret)
         {
             // spec/settings.md section 2: an empty secret is refused; the store only ever sees the protected text.

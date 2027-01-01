@@ -35,13 +35,27 @@ public sealed class FilesOptions
     /// <summary>How often the cleanup runs; it also runs at start.</summary>
     public TimeSpan CleanupInterval { get; set; } = TimeSpan.FromDays(1);
 
+    /// <summary>
+    /// A host name of its own for public pictures (<c>Eolent:Files:Public:BaseUrl</c>, an <c>https</c> address without a path); on that name the application answers public pictures and nothing else.
+    /// Null: the addresses are paths on the application's own host.
+    /// </summary>
+    public Uri? PublicBaseUrl { get; set; }
+
+    /// <summary>How many public pictures one client address may ask for in a minute (<c>Eolent:Files:Public:RequestsPerMinute</c>).</summary>
+    public int PublicRequestsPerMinute { get; set; } = 600;
+
     /// <summary>The options of <paramref name="configuration"/> (<c>Eolent:Files:Folder</c>).</summary>
     public static FilesOptions From(IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);
         var bucket = configuration["Eolent:Files:S3:Bucket"];
+        var baseUrl = configuration["Eolent:Files:Public:BaseUrl"];
         return new FilesOptions
         {
+            PublicBaseUrl = string.IsNullOrWhiteSpace(baseUrl) ? null
+                : Uri.TryCreate(baseUrl, UriKind.Absolute, out var parsed) ? parsed
+                : throw new InvalidOperationException("Eolent:Files:Public:BaseUrl must be an https address without a path, such as https://images.example.com."),
+            PublicRequestsPerMinute = int.TryParse(configuration["Eolent:Files:Public:RequestsPerMinute"], out var perMinute) ? perMinute : 600,
             Folder = configuration["Eolent:Files:Folder"],
             S3 = string.IsNullOrWhiteSpace(bucket)
                 ? null
@@ -74,6 +88,16 @@ public sealed class FilesOptions
         if (KeepRemoved < ShortestKeepRemoved)
         {
             throw new InvalidOperationException("FilesOptions.KeepRemoved must be at least 7 days: a backup is complete only because removed content is still in the store.");
+        }
+
+        if (PublicBaseUrl is { } url && (url.Scheme != Uri.UriSchemeHttps || url.AbsolutePath != "/" || url.Query.Length > 0 || url.Fragment.Length > 0 || url.UserInfo.Length > 0))
+        {
+            throw new InvalidOperationException("Eolent:Files:Public:BaseUrl must be an https address without a path, such as https://images.example.com.");
+        }
+
+        if (PublicRequestsPerMinute < 1)
+        {
+            throw new InvalidOperationException("Eolent:Files:Public:RequestsPerMinute must be at least 1.");
         }
 
         if (CleanupInterval <= TimeSpan.Zero)

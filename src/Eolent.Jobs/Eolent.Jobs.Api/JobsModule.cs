@@ -30,6 +30,7 @@ public sealed class JobsModule : EolentModule
         services.TryAddScoped<IHolidayOverrides, EfHolidayOverrides>();
         services.TryAddScoped<JobService>();
         services.TryAddScoped<IJobStarter>(static provider => provider.GetRequiredService<JobService>());
+        services.TryAddScoped<IJobEntries, JobEntries>();
         services.TryAddScoped<HolidayService>();
         services.TryAddScoped<ISoftDeleteRetention, SettingsSoftDeleteRetention>();
         services.TryAddScoped<ISoftDeletePurger, EfSoftDeletePurger>();

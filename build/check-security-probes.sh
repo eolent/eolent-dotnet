@@ -17,6 +17,8 @@ set -euo pipefail
 root="$(pwd)"
 idp="${IDP:-$root/deploy/reference-idp}"
 work="$(mktemp -d)"
+# The template engine keeps what `dotnet new install` adds under the CLI home: a home of its own leaves the templates installed on this machine alone, and goes away with $work.
+export DOTNET_CLI_HOME="$work/home" DOTNET_GENERATE_ASPNET_CERTIFICATE=false
 pg="eolent-probes-pg-$$"
 hostpid=""
 failed=0
@@ -25,8 +27,6 @@ cleanup() {
   if [ -n "$hostpid" ]; then pkill -P "$hostpid" 2>/dev/null || true; kill "$hostpid" 2>/dev/null || true; fi
   if [ "$status" != 0 ] || [ "$failed" != 0 ]; then [ -z "${hostlog:-}" ] || { echo "--- the host's log"; tail -n 60 "$hostlog" || true; } >&2; fi
   docker rm -f "$pg" >/dev/null 2>&1 || true
-  dotnet new uninstall "$root/templates/eolent-app" >/dev/null 2>&1 || true
-  dotnet new uninstall "$root/templates/eolent-module" >/dev/null 2>&1 || true
   # A process that is still shutting down can write into the folder while it is removed ("Directory not empty"): that must not fail a check whose steps all passed.
   rm -rf "$work" || { sleep 2; rm -rf "$work" || true; }
 }
@@ -46,8 +46,6 @@ export NUGET_PACKAGES="$work/packages"
 version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Directory.Build.props | head -n 1)
 # Without --no-build: the checks that ran before this one in the same job left the build state in a way that makes a --no-build pack of the solution fail on a project that is not packable; a pack that builds is what the tutorial does too.
 dotnet pack Eolent.sln -c Release -o "$feed" > "$work/pack.log" 2>&1 || { tail -n 20 "$work/pack.log"; echo "dotnet pack failed."; exit 1; }
-dotnet new uninstall "$root/templates/eolent-app" >/dev/null 2>&1 || true
-dotnet new uninstall "$root/templates/eolent-module" >/dev/null 2>&1 || true
 dotnet new install "$root/templates/eolent-app" "$root/templates/eolent-module" >/dev/null
 cd "$work"
 dotnet tool install Eolent.Cli --tool-path "$work/tools" --add-source "$feed" --version "$version" >/dev/null
@@ -193,7 +191,7 @@ while read -r method path; do
   case "$path" in /api/v1/localization/*) continue ;; esac
   [ "$code" = 401 ] || unexpected="$unexpected $method $path=$code"
 done < <(jq -r '.paths | to_entries[] | .key as $p | .value | to_entries[] | select(.key | test("^(get|post|put|patch|delete)$")) | "\(.key | ascii_upcase) \($p)"' "$work/openapi.json")
-[ "$operations" -eq 61 ] && ok "the description has $operations operations, the 61 of this host" || bad "the description has $operations operations, this host had 61 when the count was last set (42, the 8 of the settings module, the report of the mapping, the 8 of the departments, the reset of a sign-in and the names-only list of people): if an operation was added or removed on purpose, update the count here"
+[ "$operations" -eq 62 ] && ok "the description has $operations operations, the 62 of this host" || bad "the description has $operations operations, this host had 62 when the count was last set (42, the 8 of the settings module, the report of the mapping, the 8 of the departments, the reset of a sign-in the names-only list of people and the content languages): if an operation was added or removed on purpose, update the count here"
 [ -z "$unexpected" ] && ok "no operation answers a call without a token with anything but 401" || bad "answered without a token:$unexpected"
 expect "$(call "" GET /health/live)" 200 "GET /health/live without a token"
 expect "$(call "" GET /health/ready)" 200 "GET /health/ready without a token"

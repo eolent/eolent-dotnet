@@ -11,14 +11,14 @@ set -euo pipefail
 root="$(pwd)"
 [ -f "$root/docs/getting-started.md" ] && [ -d "$root/deploy/reference-idp" ] || { echo "Run build/check-tutorial.sh from the repository root." >&2; exit 2; }
 work="$(mktemp -d)"
+# The template engine keeps what `dotnet new install` adds under the CLI home: a home of its own leaves the templates installed on this machine alone, and goes away with $work.
+export DOTNET_CLI_HOME="$work/home" DOTNET_GENERATE_ASPNET_CERTIFICATE=false
 cleanup() {
   docker rm -f tickets-pg helpdesk-pg >/dev/null 2>&1 || true
-  for template in eolent-app eolent-module; do dotnet new uninstall "$root/templates/$template" >/dev/null 2>&1 || true; done
   # A process that is still shutting down can write into the folder while it is removed ("Directory not empty"): that must not fail a check whose steps all passed.
   rm -rf "$work" || { sleep 2; rm -rf "$work" || true; }
 }
 trap cleanup EXIT
-for template in eolent-app eolent-module; do dotnet new uninstall "$root/templates/$template" >/dev/null 2>&1 || true; done
 
 export EOLENT_DOTNET="$root"
 export WORK="$work"

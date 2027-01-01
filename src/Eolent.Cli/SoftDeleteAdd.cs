@@ -61,19 +61,25 @@ public sealed partial class CliApp
         }
 
         var text = File.ReadAllText(endpointsPath);
-        var plural = Regex.Match(text, "RequirePermission\\(\"" + Regex.Escape(module) + "\\.(?<plural>[A-Z][A-Za-z0-9]*)\\.Read\"\\)", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)).Groups["plural"].Value;
+        var plural = CliApp.ReadPermission(module, text).Groups["plural"].Value;
         if (plural.Length == 0)
         {
             session.Fail($"{endpointsPath} does not look like the endpoints of an entity made by eolent entity add (its Read permission): make the delete keep the row by hand (docs/plans/soft-delete.md).");
             return null;
         }
 
-        if (!text.Contains($"MapDelete(\"/api/v1/{plural.ToLowerInvariant()}/{{", StringComparison.Ordinal))
+        if (File.Exists(Path.Combine(api, entity + "Lines.cs")))
+        {
+            return $"{entity} has lines, and this command does not convert a record with lines: add the soft delete to it by hand (the class, the manifest and the endpoints as eolent entity add --delete writes them; its restore answers the record with its lines, {entity}Endpoints.DocumentAsync)";
+        }
+
+        var route = ApiRoute.Read(text, entity, plural);
+        if (!text.Contains($"MapDelete(\"/api/v1/{route.Segment}/{{", StringComparison.Ordinal))
         {
             return $"{entity} has no delete operation: write the delete first (eolent entity add {entity} --module {module} --delete for a new entity), then run this";
         }
 
-        var edits = SoftDeleteEdits(prefix, module, entity, plural, moduleFolder, root);
+        var edits = SoftDeleteEdits(prefix, module, entity, plural, route, moduleFolder, root);
         var missing = edits.FirstOrDefault(static e => !File.Exists(e.Path) && e.Required);
         if (missing is not null)
         {
@@ -128,11 +134,8 @@ public sealed partial class CliApp
 
         if (screens)
         {
+            // The code is written by now: a failure here is in the report, and the hints below are said all the same.
             await ConvertScreensAsync(session, root, web!, moduleFolder, entity).ConfigureAwait(false);
-            if (session.Failed)
-            {
-                return null;
-            }
         }
         else if (web is not null)
         {
@@ -144,8 +147,13 @@ public sealed partial class CliApp
         await RunModuleTestsAsync(session, root, ns).ConfigureAwait(false);
 
         // The hints say what the entity is now, not what this run changed: a repeat (after a failed test run, say) names the migration again, and a failed test run does not hide it.
+        if (File.Exists(Path.Combine(moduleFolder, ns + ".Api", entity + "Bulk.cs")))
+        {
+            session.Next.Add($"{entity}Bulk.cs was written for the delete for good: delete it and run eolent bulk add {module} {entity} again, so that delete-many answers the new versions and restore-many is there");
+        }
+
         session.Next.Add($"eolent migrations add SoftDelete{entity}   (three columns: IsDeleted, DeletedAt, DeletedBy; existing rows are not deleted)");
-        session.Next.Add($"a person with {module}.{plural}.Restore or .Purge lists the deleted rows (GET /api/v1/{plural.ToLowerInvariant()}?filter[deleted]=true) and restores or purges one (POST .../actions/restore, .../actions/purge); the administrator holds both");
+        session.Next.Add($"a person with {module}.{plural}.Restore or .Purge lists the deleted rows (GET /api/v1/{route.Segment}?filter[deleted]=true) and restores or purges one (POST .../actions/restore, .../actions/purge); the administrator holds both");
         session.Next.Add($"the unique index of {entity} keeps a deleted row's key: a new record with it is refused until the deleted one is purged (the retention period is the setting Jobs.SoftDelete.RetentionDays)");
 
         return null;
@@ -164,28 +172,28 @@ public sealed partial class CliApp
 
     private sealed record SoftEdit(string Path, string Description, Func<string, string> Change, bool Required = true);
 
-    private static SoftEdit[] SoftDeleteEdits(string prefix, string module, string entity, string plural, string moduleFolder, string root)
+    private static SoftEdit[] SoftDeleteEdits(string prefix, string module, string entity, string plural, ApiRoute route, string moduleFolder, string root)
     {
         var ns = prefix + "." + module;
         var tests = Path.Combine(root, "tests", ns + ".Tests");
-        string Snippet(string name) => EntityGenerator.SoftSnippetText(name, prefix, module, entity, plural) + "\n";
+        string Snippet(string name) => EntityGenerator.SoftSnippetText(name, prefix, module, entity, plural, route) + "\n";
         var lower = entity.ToLowerInvariant();
         return
         [
             new(Path.Combine(moduleFolder, ns + ".Domain", entity + ".cs"), "the class keeps its row when deleted (ISoftDeletable)", code => SoftDomain(code, entity)),
             new(Path.Combine(moduleFolder, ns + ".Application", entity + "Store.cs"), "the store lists the deleted rows", code => SoftOnce(code, "ListDeletedAsync(", "void Remove(" + entity + " entity);\n", Snippet("SoftStore"), true)),
             new(Path.Combine(moduleFolder, ns + ".Application", entity + "Service.cs"), "the service lists the deleted rows", code => SoftServiceCode(code, Snippet("SoftService"))),
-            new(Path.Combine(moduleFolder, ns + ".Infrastructure", entity + "Store.cs"), "the model index and the deleted list of the store", code => SoftInfra(code, entity, Snippet("SoftInfra"))),
+            new(Path.Combine(moduleFolder, ns + ".Infrastructure", entity + "Store.cs"), "the model index and the deleted list of the store", code => SoftInfra(code, entity, Snippet(code.Contains(entity + "Order.Properties", StringComparison.Ordinal) ? "SoftInfra" : "SoftInfraNewestFirst"))),
             new(Path.Combine(moduleFolder, ns + ".Api", entity + "Endpoints.cs"), "restore, purge, the deleted list and the deleted fields", code => SoftEndpoints(code, module, entity, plural, Snippet("SoftMap"))),
             new(Path.Combine(moduleFolder, ns + ".Api", "module.json"), "the Restore and Purge permissions and softDelete in the manifest", json => SoftManifest(json, module, entity, plural)),
             new(Path.Combine(tests, "Memory" + entity + "Store.cs"), "the test store lists the deleted rows", code => SoftOnce(code, "ListDeletedAsync(", "public void Remove(" + entity + " entity) => Rows.Remove(entity);\n", Snippet("SoftFake"), true), false),
             new(Path.Combine(tests, entity + "StoreTests.cs"), "a store test for a deleted row", code => SoftLast(code, "A_deleted_row_is_hidden_from_the_list_and_listed_as_deleted", Snippet("SoftStoreTest")), false),
-            new(Path.Combine(tests, entity + "ApiTests.cs"), "an API test for delete, restore and purge", code => SoftApiTests(code, lower, ApiTestSnippet(prefix, module, entity, plural)), false),
+            new(Path.Combine(tests, entity + "ApiTests.cs"), "an API test for delete, restore and purge", code => SoftApiTests(code, lower, ApiTestSnippet(prefix, module, entity, plural, route)), false),
         ];
     }
 
-    private static string ApiTestSnippet(string prefix, string module, string entity, string plural)
-        => EntityGenerator.SoftSnippetText("SoftApiTest", prefix, module, entity, plural);
+    private static string ApiTestSnippet(string prefix, string module, string entity, string plural, ApiRoute route)
+        => EntityGenerator.SoftSnippetText("SoftApiTest", prefix, module, entity, plural, route);
 
     private static string SoftDomain(string code, string entity)
     {
@@ -340,19 +348,21 @@ public sealed partial class CliApp
 
         code = code.Insert(filterable.Index + filterable.Length - 2, ", SoftDeleteEndpoints.DeletedFilter");
         code = ReplaceOnce(code, "        var sort = request.Sort[0];\n", $"        var sort = request.Sort[0];\n        // filter[deleted]=true lists the deleted rows (403 unless the caller may restore or purge); false is no filter.\n        var deleted = await SoftDeleteEndpoints.RequestsDeletedAsync(context, request, \"{module}.{plural}.Restore\", \"{module}.{plural}.Purge\").ConfigureAwait(false);\n\n", "the list handler: after var sort = request.Sort[0]; add the deleted check (see the generated code of a new entity)");
+        // A list made since it can be sorted takes the search and the order in its filter, so the deleted list has them too; only an older one needs what follows.
+        var ordered = code.Contains(entity + "Order.Properties", StringComparison.Ordinal);
         const string Shortcut = "sort.Property == \"sortOrder\" && !sort.Descending && request.Search is null)";
-        if (code.Contains("\"sortOrder\"", StringComparison.Ordinal))
+        if (!ordered && code.Contains("\"sortOrder\"", StringComparison.Ordinal))
         {
             // A lookup lists by its order through a shortcut that reads live rows only: the deleted list must not take it.
             code = ReplaceOnce(code, Shortcut, Shortcut[..^1] + " && !deleted)", "the sortOrder shortcut of the list: add && !deleted to its condition");
         }
         var filter = Regex.Match(code, @"        var filter = new " + entity + @"Filter\([^\r\n]*\);\n", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
-        if (!filter.Success)
+        if (!ordered && !filter.Success)
         {
             throw new InvalidOperationException($"no \"var filter = new {entity}Filter(...)\" found in the list handler; refuse q with filter[deleted]=true by hand");
         }
 
-        code = code.Insert(filter.Index + filter.Length, "        // The deleted rows have no search (and no other order than newest first): q with filter[deleted]=true is refused, not ignored.\n        if (deleted && request.Search is not null)\n        {\n            throw new EolentValidationException([ValidationItem.InvalidParameter(\"q\")]);\n        }\n\n");
+        code = ordered ? code : code.Insert(filter.Index + filter.Length, "        // The deleted rows have no search (and no other order than newest first): q with filter[deleted]=true is refused, not ignored.\n        if (deleted && request.Search is not null)\n        {\n            throw new EolentValidationException([ValidationItem.InvalidParameter(\"q\")]);\n        }\n\n");
         // A lookup has a second handler (ListInOrderAsync) with the same total: the first one is the handler of the list.
         const string Total = "await service.CountAsync(filter, context.RequestAborted).ConfigureAwait(false) : null;";
         var total = code.IndexOf(Total, StringComparison.Ordinal);

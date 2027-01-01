@@ -30,6 +30,9 @@ internal sealed class Session(IProcessRunner runner, string workingDirectory, bo
     /// <summary>Records a step that another tool reported (the steps of <c>eolent-web</c>).</summary>
     public void Record(ReportStep step) => _steps.Add(step);
 
+    /// <summary>Takes back the steps after the first <paramref name="count"/>: of a transaction that was rolled back and is tried again.</summary>
+    public void Forget(int count) => _steps.RemoveRange(count, _steps.Count - count);
+
     /// <summary>Runs a program for its answer and records nothing: the caller decides what the answer means (a version check, a tool's JSON report).</summary>
     public Task<(int ExitCode, string Output)> CaptureAsync(string folder, string file, params string[] arguments) => runner.RunAsync(file, arguments, folder);
 
@@ -185,5 +188,14 @@ internal sealed class Session(IProcessRunner runner, string workingDirectory, bo
 
     public List<string> Next { get; } = [];
 
-    public Report ToReport(string command) => new(command, !Failed, DryRun, _steps, Error, Next.Count == 0 ? null : Next);
+    /// <summary>What a command could not fill in.</summary>
+    public List<string> Gaps { get; } = [];
+
+    /// <summary>A step that the command did itself (or plans to).</summary>
+    public void Record(string action, string target, string detail) => _steps.Add(new ReportStep(action, target, DryRun ? "planned" : "done", detail));
+
+    public Report ToReport(string command) => new(command, !Failed, DryRun, _steps, Error, Next.Count == 0 ? null : Next)
+    {
+        Data = Gaps.Count == 0 ? null : Gaps.Select(static (gap, i) => (gap, i)).ToDictionary(static g => "gap" + (g.i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture), static g => g.gap),
+    };
 }

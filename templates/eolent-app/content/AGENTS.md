@@ -19,13 +19,14 @@ tests/AppPrefix.Architecture.Tests/   the architecture rules applied to this sol
 
 | Command | MCP tool |
 |---|---|
-| `eolent new <Name> [--tenancy single\|multi] [--auth oidc\|own] [--here] [--web]` | `new_application` (`tenancy`, `auth`; `here`: make the application in the folder the server was started in, which may hold hidden files such as `.git` and the files of a repository (`README`, `LICENSE` and the like, not changed; an existing `README.md` is kept) and nothing else, instead of a subfolder named `<Name>`) |
+| `eolent new <Name> [--tenancy single\|multi] [--auth oidc\|own] [--here] [--web]` | `new_application` (`tenancy`, `auth`; `here`: make the application in the started folder instead of a subfolder `<Name>`; it may hold only hidden files such as `.git` and repository files (`README`, `LICENSE`), which are kept) |
 | `eolent module add <Name> --entity <Entity> [--field ...] [--ui]` | `add_module` (`fields` for the first entity's fields) |
 | `eolent entity add <Entity> --module <Module> [--field ...] [--ui]` | `add_entity` |
 | `eolent import add --entity <Entity> --module <Module>` (import of rows; a new entity with `--ui` has it, or `--import`; not with `--no-import`) | `add_import` (`import` of `add_entity`, `add_module`) |
+| `eolent bulk add <Module> <Entity>` | `add_bulk` (`bulk` of `add_entity`) |
 | `eolent attachments add <Module> <Entity>` (files on its records; `--attachments` for a new entity) | `add_attachments` (`attachments` of `add_entity`) |
 | `eolent migrations add <Name>` | `add_migration` |
-| `eolent migrations apply` | `apply_migrations`, **only** when the server is started with `eolent mcp --allow-database` (off by default: without it the tool is not in the list; ask the person to run the command) |
+| `eolent migrations apply` | `apply_migrations`, **only** when the server is started with `eolent mcp --allow-database` (without it, ask the person to run the command) |
 | `eolent web add` | `add_web_project` |
 | `eolent web sync` | `sync_web_client` |
 
@@ -50,6 +51,8 @@ It creates `src/AppPrefix.Billing/` and `tests/AppPrefix.Billing.Tests/` and add
 Keep a module's own text in its `AGENTS.md` (outside the block the tool writes, at most 2 KiB) within 8 KiB and this file within 22 KiB: some agents (OpenAI Codex) read at most 32 KiB of `AGENTS.md` files together and silently drop the rest. **The file as generated is at most 18 KiB, so at least 4 KiB of the 22 are for your own rules** (the template's CI fails a version that leaves less); put them where an agent reads them first, and a longer reference part into `docs/agents/` beside this guide, named from it and listed in its `llms.txt`.
 
 Write the PRD and the ERD of a module before its code (the hub's `docs/prd/` and `docs/erd/` show how) and name tests after the PRD requirement they check.
+
+Old data: `eolent load`, not a script ([docs/agents/load.md](docs/agents/load.md)).
 
 ## Health, logs and telemetry
 

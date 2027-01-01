@@ -8,8 +8,18 @@ using System.Threading;
 using Eolent.Kernel.Authorization;
 using Eolent.Kernel.Events;
 using Eolent.Kernel.Identifiers;
+using Eolent.Kernel.Loading;
 
 namespace Eolent.Kernel.Audit;
+
+/// <summary>A change of an old application, as <see cref="IAuditTrail.RecordCarried"/> adds it.</summary>
+/// <param name="Id">The id of the entry, derived from the old change, so that it is stored once.</param>
+/// <param name="OccurredAt">When the old change happened.</param>
+/// <param name="Kind"><see cref="AuditKind.Create"/>, <see cref="AuditKind.Update"/> or <see cref="AuditKind.Delete"/>.</param>
+/// <param name="Source">The short name of the old system.</param>
+/// <param name="SourceUserId">The old user's id; never a name or an address.</param>
+/// <param name="Changes">What changed.</param>
+public sealed record CarriedAuditEntry(Guid Id, DateTimeOffset OccurredAt, AuditKind Kind, string Source, string? SourceUserId, IReadOnlyList<AuditChange> Changes);
 
 /// <summary>The kind of an audit entry (spec/audit.md section 2).</summary>
 public enum AuditKind
@@ -220,9 +230,10 @@ public sealed class AuditEntryFactory
     private readonly IIdGenerator _ids;
     private readonly TimeProvider _time;
     private readonly AuditOptions _options;
+    private readonly Errors.Warnings? _warnings;
 
     /// <summary>Creates the factory.</summary>
-    public AuditEntryFactory(EventEnvelopeFactory events, IEventContextAccessor context, IIdGenerator ids, TimeProvider time, AuditOptions options, ICallerAccessor? caller = null)
+    public AuditEntryFactory(EventEnvelopeFactory events, IEventContextAccessor context, IIdGenerator ids, TimeProvider time, AuditOptions options, ICallerAccessor? caller = null, Errors.Warnings? warnings = null)
     {
         ArgumentNullException.ThrowIfNull(events);
         ArgumentNullException.ThrowIfNull(context);
@@ -235,6 +246,7 @@ public sealed class AuditEntryFactory
         _time = time;
         _options = options;
         _caller = caller;
+        _warnings = warnings;
     }
 
     /// <summary>
@@ -245,16 +257,81 @@ public sealed class AuditEntryFactory
     public EventEnvelope CreateChange(AuditKind kind, string resourceType, string? resourceId, Guid? tenantId, IReadOnlyList<AuditChange> changes, string? action = null)
         => Create(kind, resourceType, resourceId, tenantId, changes, action, count: null);
 
+    /// <summary>The audit event of a change of a line (spec/lines.md section 8): like <see cref="CreateChange"/>, with <c>parent</c> naming the record the line belongs to.</summary>
+    public EventEnvelope CreateLineChange(AuditKind kind, string resourceType, string? resourceId, Guid? tenantId, IReadOnlyList<AuditChange> changes, string recordType, string recordId)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(recordType);
+        ArgumentException.ThrowIfNullOrEmpty(recordId);
+        return Create(kind, resourceType, resourceId, tenantId, changes, action: null, count: null, (recordType, recordId));
+    }
+
     /// <summary>The audit event of an import: <c>kind</c> <c>action</c>, <c>action</c> <c>import</c>, the entity with no id, and <paramref name="count"/> records created (spec/import.md section 6).</summary>
     public EventEnvelope CreateImport(string resourceType, Guid? tenantId, int count)
         => Create(AuditKind.Action, resourceType, resourceId: null, tenantId, [], "import", count);
 
-    private EventEnvelope Create(AuditKind kind, string resourceType, string? resourceId, Guid? tenantId, IReadOnlyList<AuditChange> changes, string? action, int? count)
+    /// <summary>The one entry of an operation over several records (spec/many-rows.md section 5): <c>kind</c> <c>action</c>, <paramref name="action"/>, no resource id, and <paramref name="count"/> records.</summary>
+    public EventEnvelope CreateMany(string resourceType, Guid? tenantId, string action, int count)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(action);
+        return Create(AuditKind.Action, resourceType, resourceId: null, tenantId, [], action, count);
+    }
+
+    /// <summary>Creates the one entry of a load of <paramref name="count"/> records of an entity (spec/load.md section 7.1): <c>kind</c> <c>action</c>, <c>action</c> <c>load</c>, no resource id.</summary>
+    public EventEnvelope CreateLoad(string resourceType, Guid? tenantId, int count)
+        => Create(AuditKind.Action, resourceType, resourceId: null, tenantId, [], "load", count);
+
+    /// <summary>
+    /// The entry of a change carried from an old application (spec/load.md section 7.2): its id and time are the old change's, its actor is the system with <c>x-component</c> <c>load</c>, the source and, when
+    /// known, the old user's id. It never names a person.
+    /// </summary>
+    public EventEnvelope CreateCarried(string resourceType, string resourceId, Guid? tenantId, CarriedAuditEntry carried)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(resourceType);
+        ArgumentException.ThrowIfNullOrEmpty(resourceId);
+        ArgumentNullException.ThrowIfNull(carried);
+        var actor = new JsonObject { ["type"] = "system", ["x-component"] = "load", ["x-source"] = carried.Source };
+        if (carried.SourceUserId is { } user)
+        {
+            actor["x-sourceUserId"] = user;
+        }
+
+        var entry = new JsonObject
+        {
+            ["id"] = carried.Id,
+            ["occurredAt"] = carried.OccurredAt.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", System.Globalization.CultureInfo.InvariantCulture),
+            ["tenantId"] = tenantId,
+            ["actor"] = actor,
+            ["kind"] = KindName(carried.Kind),
+            ["outcome"] = "succeeded",
+            ["resource"] = Resource(resourceType, resourceId),
+            ["traceId"] = TraceId(),
+        };
+        AddChanges(entry, carried.Changes);
+        return _events.Create(tenantId is null ? HostEntryEvent : EntryEvent, JsonSerializer.SerializeToElement(entry), subject: null, carried.Id);
+    }
+
+    private void AddChanges(JsonObject entry, IReadOnlyList<AuditChange> changes)
+    {
+        if (changes.Count == 0)
+        {
+            return;
+        }
+
+        var cap = _options.MaxChanges;
+        entry["changes"] = new JsonArray([.. changes.Take(cap).Select(static c => (JsonNode)c.ToJson())]);
+        if (changes.Count > cap)
+        {
+            entry["changesTruncated"] = true;
+        }
+    }
+
+    private EventEnvelope Create(AuditKind kind, string resourceType, string? resourceId, Guid? tenantId, IReadOnlyList<AuditChange> changes, string? action, int? count, (string Type, string Id)? parent = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(resourceType);
         ArgumentNullException.ThrowIfNull(changes);
         var context = _context.Current;
-        var id = _ids.NewId();
+        // As for events: an entry made inside a load is dropped.
+        var id = LoadScope.IsActive ? Guid.CreateVersion7() : _ids.NewId();
 
         // The tenant of an entry is the tenant of the changed entity, never a guess from the context: an entry that belongs to a tenant must reach that tenant's log, and one that
         // names another tenant than its event would be filed under the wrong one.
@@ -289,22 +366,34 @@ public sealed class AuditEntryFactory
             entry["count"] = count;
         }
 
+        if (parent is { } record)
+        {
+            entry["parent"] = new JsonObject { ["type"] = record.Type, ["id"] = record.Id };
+        }
+
         if (context.ActorType == ActorType.Agent)
         {
             entry["onBehalfOf"] = new JsonObject { ["type"] = "user", ["id"] = context.OnBehalfOf };
         }
 
-        if (changes.Count > 0)
+        // The warnings that the change of this record passed (spec/warnings.md section 4).
+        if (resourceId is not null && _warnings?.Take(resourceId) is { Count: > 0 } passed)
         {
-            var cap = _options.MaxChanges;
-            entry["changes"] = new JsonArray([.. changes.Take(cap).Select(static c => (JsonNode)c.ToJson())]);
-            if (changes.Count > cap)
-            {
-                entry["changesTruncated"] = true;
-            }
+            entry["confirmed"] = new JsonArray([.. passed.Select(static c => (JsonNode)new JsonObject { ["code"] = c })]);
         }
 
+        AddChanges(entry, changes);
         return _events.Create(tenantId is null ? HostEntryEvent : EntryEvent, JsonSerializer.SerializeToElement(entry), subject: null, id);
+    }
+
+    // The entry of a numbered record is made before its number is taken: the data layer says its changes again once the record has it. All else of the entry stays as it was made.
+    internal EventEnvelope WithChanges(EventEnvelope envelope, IReadOnlyList<AuditChange> changes)
+    {
+        var entry = JsonObject.Create(envelope.Data)!;
+        entry.Remove("changes");
+        entry.Remove("changesTruncated");
+        AddChanges(entry, changes);
+        return envelope with { Data = JsonSerializer.SerializeToElement(entry) };
     }
 
     /// <summary>
