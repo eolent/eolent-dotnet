@@ -437,6 +437,17 @@ public sealed class PostgreSqlMailTests(PostgreSqlFixture fixture) : Eolent.Mail
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
 }
 
+/// <summary>Public pictures over HTTP on a real PostgreSql.</summary>
+[Collection("postgresql")]
+[Trait("Category", "Database")]
+public sealed class PostgreSqlPublicImagesTests(PostgreSqlFixture fixture) : Eolent.Files.DataContract.PublicImagesContract
+{
+    // The contract opens its database once for every host.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _databases = new();
+
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(_databases.GetOrAdd(database, fixture.EmptyConnectionString));
+}
+
 /// <summary>The files of records on a real PostgreSQL: added and removed in the unit of work, opened only with an audit entry, cleaned up seven days later.</summary>
 [Collection("postgresql")]
 [Trait("Category", "Database")]

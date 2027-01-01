@@ -34,7 +34,8 @@ public sealed partial class EfRecordFiles(
     IIdGenerator ids,
     TimeProvider time,
     ILogger<EfRecordFiles> logger,
-    ICallerAccessor? callers = null) : IRecordFiles
+    ICallerAccessor? callers = null,
+    PublicImagePublications? publications = null) : IRecordFiles
 {
     private const string ResourceType = "Files.StoredFile";
     private const string Pointer = "/file";
@@ -258,6 +259,12 @@ public sealed partial class EfRecordFiles(
         foreach (var batch in files.Chunk(500))
         {
             var keys = batch.Select(static f => f.StorageKey).ToList();
+            // The public address of a file ends with it, in the same unit of work (spec/files.md section 8.6).
+            if (publications is not null)
+            {
+                await publications.EndAsync([.. batch.Select(static f => f.Id)], now, cancellationToken).ConfigureAwait(false);
+            }
+
             var contents = await context.Set<FileContentRow>().Where(c => keys.Contains(c.StorageKey)).ToDictionaryAsync(static c => c.StorageKey, cancellationToken).ConfigureAwait(false);
             foreach (var file in batch)
             {
