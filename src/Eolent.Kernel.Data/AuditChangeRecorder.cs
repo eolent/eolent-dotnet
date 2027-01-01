@@ -45,8 +45,29 @@ public sealed class AuditChangeRecorder
     {
         ArgumentNullException.ThrowIfNull(tracker);
         var events = new List<EventEnvelope>();
-        foreach (var entry in tracker.Entries().Where(static e => e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted && e.Entity is not IAuditedByModule).ToList())
+        var entries = tracker.Entries().Where(static e => e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted && e.Entity is not IAuditedByModule).ToList();
+        // The records that have an entry of their own, and the records whose lines changed: those get an update also when nothing else of them did (spec/lines.md section 8).
+        var written = new HashSet<(Type, string)>();
+        var withLines = new Dictionary<(Type, string), IReadOnlyEntityType>();
+        foreach (var entry in entries)
         {
+            var record = entry.Entity is IRecordLine ? LineRecords.RecordOf(entry.Metadata) : null;
+            string? recordId = null;
+            if (record is not null)
+            {
+                recordId = LineRecords.RecordId(entry, record).ToString("D");
+                if (entry.State != EntityState.Modified || entry.Properties.Any(static p => p.IsModified && !Equals(p.OriginalValue, p.CurrentValue)))
+                {
+                    withLines[(record.PrincipalEntityType.ClrType, recordId)] = record.PrincipalEntityType;
+                }
+
+                // The lines of a purged record go without entries of their own.
+                if (entry.State == EntityState.Deleted && Purged(tracker, record.PrincipalEntityType.ClrType, LineRecords.RecordId(entry, record)))
+                {
+                    continue;
+                }
+            }
+
             if (Find(entry.Metadata.ClrType) is not var (module, entity) || !entity.Auditing)
             {
                 continue;
@@ -55,14 +76,31 @@ public sealed class AuditChangeRecorder
             var resourceType = ManifestNaming.PascalModule(module.Name) + "." + entity.Name;
             var resourceId = ResourceId(entry);
             var tenantId = TenantOf(entry, entity);
-            foreach (var (kind, changes, action) in Describe(entry, entity))
+            foreach (var (kind, changes, action) in Describe(entry, entity, record))
             {
-                events.Add(_factory.CreateChange(kind, resourceType, resourceId, tenantId, changes, action));
+                events.Add(record is null
+                    ? _factory.CreateChange(kind, resourceType, resourceId, tenantId, changes, action)
+                    : _factory.CreateLineChange(kind, resourceType, resourceId, tenantId, changes, (string)record.FindAnnotation(LinesModelConvention.Annotation)!.Value!, recordId!));
+                if (resourceId is not null)
+                {
+                    written.Add((entry.Metadata.ClrType, resourceId));
+                }
+            }
+        }
+
+        foreach (var ((type, id), _) in withLines.Where(l => !written.Contains(l.Key)))
+        {
+            if (Find(type) is var (module, entity) && entity.Auditing)
+            {
+                events.Add(_factory.CreateChange(AuditKind.Update, ManifestNaming.PascalModule(module.Name) + "." + entity.Name, id, entity.Tenancy == Tenancy.TenantScoped ? _tenant.RequireTenantId() : null, []));
             }
         }
 
         return events;
     }
+
+    private static bool Purged(ChangeTracker tracker, Type type, Guid id)
+        => tracker.Entries<ISoftDeletable>().Any(e => e.State == EntityState.Deleted && e.Metadata.ClrType == type && e.Metadata.FindPrimaryKey() is { Properties: [var key] } && Equals(e.Property(key.Name).CurrentValue, id));
 
     // The same rule as the model check (ModuleNamespaces): a class named like a manifest entity in the namespace root of its module; an entity of no manifest is not audited.
     private (ModuleManifest Module, ManifestEntity Entity)? Find(Type type) => ModuleNamespaces.Find(_catalog, type);
@@ -124,7 +162,7 @@ public sealed class AuditChangeRecorder
         return property.IsTemporary || (property.Metadata.ValueGenerated.HasFlag(ValueGenerated.OnAdd) && Equals(value, clrDefault));
     }
 
-    private static List<(AuditKind Kind, List<AuditChange> Changes, string? Action)> Describe(EntityEntry entry, ManifestEntity entity)
+    private static List<(AuditKind Kind, List<AuditChange> Changes, string? Action)> Describe(EntityEntry entry, ManifestEntity entity, IReadOnlyForeignKey? record)
     {
         if (entry.State == EntityState.Deleted)
         {
@@ -146,6 +184,13 @@ public sealed class AuditChangeRecorder
                 skip.Add(nameof(ISoftDeletable.DeletedAt));
                 skip.Add(nameof(ISoftDeletable.DeletedBy));
             }
+        }
+
+        // Of a line, the place is a change of its record and the id of the record is the entry's parent.
+        if (record is not null)
+        {
+            skip.Add(nameof(IRecordLine.Position));
+            skip.Add(record.Properties[0].Name);
         }
 
         var added = entry.State == EntityState.Added;

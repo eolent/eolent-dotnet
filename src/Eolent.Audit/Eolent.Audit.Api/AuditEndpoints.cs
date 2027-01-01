@@ -152,7 +152,10 @@ public static class AuditEndpoints
         return
         [
             .. context.RequestServices.GetRequiredService<Eolent.Kernel.Modules.IModuleCatalog>().Manifests
-                .SelectMany(static m => m.Entities.Where(static e => e.RecordAccess is not null).Select(e => (Key: $"{m.Name}.{e.Name}", Type: $"{ManifestNaming.PascalModule(m.Name)}.{e.Name}")))
+                // An entry of a line follows the entity of its record (spec/record-access.md section 8).
+                .SelectMany(static m => m.Entities.Select(e => (Entry: e, Owner: e.LinesOf is { } of ? m.Entities.FirstOrDefault(p => of == $"{ManifestNaming.PascalModule(m.Name)}.{p.Name}") : e))
+                    .Where(static e => e.Owner?.RecordAccess is not null)
+                    .Select(e => (Key: $"{m.Name}.{e.Owner!.Name}", Type: $"{ManifestNaming.PascalModule(m.Name)}.{e.Entry.Name}")))
                 .Where(e => scope?.SeesAll(e.Key) != true)
                 .Select(static e => e.Type),
         ];

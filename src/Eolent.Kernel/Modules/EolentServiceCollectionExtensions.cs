@@ -58,6 +58,7 @@ public static class EolentServiceCollectionExtensions
         services.TryAddSingleton<IEventContextAccessor, AmbientEventContext>();
         services.TryAddSingleton<EventEnvelopeFactory>();
         services.TryAddScoped<DomainEventDispatcher>();
+        services.TryAddSingleton(new Eolent.Kernel.Lines.LineLimit());
         services.TryAddScoped<IOutbox, OutboxCollector>();
         services.TryAddSingleton<Mail.IMailSender, Mail.UnavailableMailSender>();
         foreach (var module in ordered)
@@ -237,6 +238,16 @@ public static class EolentServiceCollectionExtensions
         services.AddHostedService<OutboxDispatcherService>();
         services.TryAddSingleton<OutboxPruner>();
         services.AddHostedService<OutboxPruneService>();
+        return services;
+    }
+
+    /// <summary>Sets how many lines one record may have in this deployment (spec/lines.md section 9): 500 without it, 2000 at most.</summary>
+    /// <exception cref="ArgumentOutOfRangeException">The limit is not 1 to 2000.</exception>
+    public static IServiceCollection AddEolentLineLimit(this IServiceCollection services, int maxPerRecord)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        services.RemoveAll<Eolent.Kernel.Lines.LineLimit>();
+        services.AddSingleton(new Eolent.Kernel.Lines.LineLimit(maxPerRecord));
         return services;
     }
 }
