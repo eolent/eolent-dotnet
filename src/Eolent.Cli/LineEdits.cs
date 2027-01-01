@@ -71,11 +71,28 @@ internal static class LineEdits
         var p = s.Parent;
         var byHand = $"{p}Service is not as eolent entity add writes it: give CreateAsync and UpdateAsync an `Action<{p}>? beforeSave` that is called before the commit";
         var create = $"public async Task<{p}> CreateAsync(Create{p} request, CancellationToken cancellationToken)";
-        text = Within(text, create, "_store.Add(entity);\n", "_store.Add(entity);\n        beforeSave?.Invoke(entity);\n", byHand);
+        var modifier = "async ";
+        var plain = $"public Task<{p}> CreateAsync(Create{p} request, CancellationToken cancellationToken)";
+        if (text.Contains(plain, StringComparison.Ordinal))
+        {
+            // A service with a loading operation makes the record in AddAsync, which the create and the load share: a load saves no lines with it.
+            create = plain;
+            modifier = string.Empty;
+            text = Within(text, create, "return AddAsync(request, null, cancellationToken);", "return AddAsync(request, null, beforeSave, cancellationToken);", byHand);
+            text = Once(text, "(request, legacyId, mark), cancellationToken);", "(request, legacyId, mark), null, cancellationToken);", byHand);
+            var add = $"private async Task<{p}> AddAsync(Create{p} request, (Load{p} Old, string LegacyId, Action<string, string?> Mark)? loaded, ";
+            text = Within(text, add, "_store.Add(entity);\n", "_store.Add(entity);\n        beforeSave?.Invoke(entity);\n", byHand);
+            text = Once(text, add, add + $"Action<{p}>? beforeSave, ", byHand);
+        }
+        else
+        {
+            text = Within(text, create, "_store.Add(entity);\n", "_store.Add(entity);\n        beforeSave?.Invoke(entity);\n", byHand);
+        }
+
         text = Once(text, create,
             $"public Task<{p}> CreateAsync(Create{p} request, CancellationToken cancellationToken) => CreateAsync(request, null, cancellationToken);\n\n"
             + $"    /// <summary>Creates a {p}; <paramref name=\"beforeSave\"/> adds what is saved with it (its lines).</summary>\n"
-            + $"    public async Task<{p}> CreateAsync(Create{p} request, Action<{p}>? beforeSave, CancellationToken cancellationToken)", byHand);
+            + $"    public {modifier}Task<{p}> CreateAsync(Create{p} request, Action<{p}>? beforeSave, CancellationToken cancellationToken)", byHand);
         var update = $"public async Task UpdateAsync({p} entity, Update{p} change, CancellationToken cancellationToken)";
         text = Within(text, update, "        await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);", "        beforeSave?.Invoke(entity);\n        await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);", byHand);
         return Once(text, update,

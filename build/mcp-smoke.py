@@ -41,7 +41,7 @@ assert "--allow-database" in init["instructions"] and "apply_migrations" in init
 send({"jsonrpc": "2.0", "method": "notifications/initialized"})
 
 names = sorted(t["name"] for t in call("tools/list")["tools"])
-expected = sorted(["list_modules", "get_manifest", "list_operations", "get_module_guide", "search_docs", "read_doc", "new_application", "add_module", "add_entity", "soft_delete_entity", "add_action", "add_attachments", "add_client", "add_job", "add_import", "add_migration", "add_web_project", "sync_web_client", "login_status", "deploy", "import_database", "show_adoption"])
+expected = sorted(["list_modules", "get_manifest", "list_operations", "get_module_guide", "search_docs", "read_doc", "new_application", "add_module", "add_entity", "soft_delete_entity", "add_action", "add_attachments", "add_bulk", "add_history", "add_client", "add_job", "add_import", "add_migration", "add_web_project", "sync_web_client", "login_status", "deploy", "import_database", "show_adoption"])
 assert names == expected, f"tools: {names}"
 
 _, modules = tool_call("list_modules", {})
