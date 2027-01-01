@@ -96,16 +96,22 @@ public sealed class KafkaOptions
 
         if (section["DeduplicationWindow"] is { } window)
         {
-            options.DeduplicationWindow = TimeSpan.Parse(window, System.Globalization.CultureInfo.InvariantCulture);
+            options.DeduplicationWindow = Duration("DeduplicationWindow", window);
         }
 
         if (section["SendTimeout"] is { } timeout)
         {
-            options.SendTimeout = TimeSpan.Parse(timeout, System.Globalization.CultureInfo.InvariantCulture);
+            options.SendTimeout = Duration("SendTimeout", timeout);
         }
 
         return options;
     }
+
+    // A number without a colon would be read as days: "30" meant as seconds is refused, not taken for a month.
+    private static TimeSpan Duration(string name, string value)
+        => value.Contains(':', StringComparison.Ordinal)
+            ? TimeSpan.Parse(value, System.Globalization.CultureInfo.InvariantCulture)
+            : throw new InvalidOperationException($"{Section}:{name} is a time written as hh:mm:ss or d.hh:mm:ss, such as 00:00:30.");
 
     internal bool Writes => !string.IsNullOrWhiteSpace(TopicOut);
 
