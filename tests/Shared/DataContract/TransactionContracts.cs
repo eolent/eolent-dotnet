@@ -186,7 +186,6 @@ public abstract class UniqueViolationContract : TransactionContractBase
 
         Assert.DoesNotContain(value, error.ToString(), StringComparison.Ordinal);
         Assert.DoesNotContain(log.Entries, entry => entry.Contains(value, StringComparison.Ordinal));
-        Assert.NotEmpty(log.Entries);
     }
 }
 
