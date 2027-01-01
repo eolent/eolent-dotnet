@@ -297,7 +297,8 @@ public abstract partial class LoadContract : IDisposable
         await using var scope = host.Services.CreateAsyncScope();
         await SalesWriters.CreateCustomerAsync(scope.ServiceProvider, new CreateCustomer("NEW", "Typed by hand"), new LoadRecord(Guid.Empty, string.Empty), CancellationToken.None);
         var after = await RowsAsync(host);
-        Assert.Equal((1, 1), (after["eolent_mail_messages"], after["eolent_job_runs"]));
+        // A run and an entry of a queued job are both rows of eolent_job_runs: a load added neither.
+        Assert.Equal((1, 2), (after["eolent_mail_messages"], after["eolent_job_runs"]));
         Assert.Contains(await EventsAsync(host), static e => e.GetProperty("type").GetString() == "sales.customer.created");
     }
 

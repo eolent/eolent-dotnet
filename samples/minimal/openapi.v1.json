@@ -3640,6 +3640,13 @@
                               "string",
                               "null"
                             ]
+                          },
+                          "key": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "default": null
                           }
                         },
                         "required": [
@@ -3820,6 +3827,13 @@
                         "string",
                         "null"
                       ]
+                    },
+                    "key": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "default": null
                     }
                   },
                   "required": [
@@ -3958,6 +3972,14 @@
                           },
                           "canBeStarted": {
                             "type": "boolean"
+                          },
+                          "queue": {
+                            "type": "boolean",
+                            "default": false
+                          },
+                          "canRetry": {
+                            "type": "boolean",
+                            "default": false
                           }
                         },
                         "required": [
@@ -4092,6 +4114,14 @@
                     },
                     "canBeStarted": {
                       "type": "boolean"
+                    },
+                    "queue": {
+                      "type": "boolean",
+                      "default": false
+                    },
+                    "canRetry": {
+                      "type": "boolean",
+                      "default": false
                     }
                   },
                   "required": [
@@ -4233,6 +4263,14 @@
                     },
                     "canBeStarted": {
                       "type": "boolean"
+                    },
+                    "queue": {
+                      "type": "boolean",
+                      "default": false
+                    },
+                    "canRetry": {
+                      "type": "boolean",
+                      "default": false
                     }
                   },
                   "required": [
@@ -4294,7 +4332,7 @@
         "tags": [
           "jobs"
         ],
-        "summary": "Start a run of a job of the host now; needs the job's own run permission and an Idempotency-Key. 409 Jobs.Runs.AlreadyRunning when a run of the job is in progress.",
+        "summary": "Start a run of a job of the host now; needs the job's own run permission and an Idempotency-Key. 409 Jobs.Runs.AlreadyRunning when a run of the job is in progress, Jobs.Runs.QueuedJob for a queued job.",
         "x-eolent-permission": "Jobs.HostRuns.Read",
         "x-eolent-tenancy": "none",
         "security": [
@@ -4314,7 +4352,7 @@
         ],
         "responses": {
           "202": {
-            "description": "Start a run of a job of the host now; needs the job's own run permission and an Idempotency-Key. 409 Jobs.Runs.AlreadyRunning when a run of the job is in progress.",
+            "description": "Start a run of a job of the host now; needs the job's own run permission and an Idempotency-Key. 409 Jobs.Runs.AlreadyRunning when a run of the job is in progress, Jobs.Runs.QueuedJob for a queued job.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4401,6 +4439,13 @@
                         "string",
                         "null"
                       ]
+                    },
+                    "key": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "default": null
                     }
                   },
                   "required": [
@@ -4456,7 +4501,7 @@
             }
           },
           "409": {
-            "description": "Start a run of a job of the host now; needs the job's own run permission and an Idempotency-Key. 409 Jobs.Runs.AlreadyRunning when a run of the job is in progress.",
+            "description": "Start a run of a job of the host now; needs the job's own run permission and an Idempotency-Key. 409 Jobs.Runs.AlreadyRunning when a run of the job is in progress, Jobs.Runs.QueuedJob for a queued job.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -7169,6 +7214,13 @@
                               "string",
                               "null"
                             ]
+                          },
+                          "key": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "default": null
                           }
                         },
                         "required": [
@@ -7349,6 +7401,13 @@
                         "string",
                         "null"
                       ]
+                    },
+                    "key": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "default": null
                     }
                   },
                   "required": [
@@ -7395,6 +7454,193 @@
           },
           "404": {
             "description": "The resource does not exist or is not visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/job-runs/{jobRunId}/actions/retry": {
+      "post": {
+        "operationId": "jobsJobRunsRetry",
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Run a failed entry of a queued job again; needs the job's own run permission. 409 Jobs.Runs.NotFailed for anything else.",
+        "x-eolent-permission": "Jobs.Runs.Read",
+        "x-eolent-tenancy": "tenantScoped",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "jobRunId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Run a failed entry of a queued job again; needs the job's own run permission. 409 Jobs.Runs.NotFailed for anything else.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "job": {
+                      "type": "string"
+                    },
+                    "tenantId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "uuid"
+                    },
+                    "scheduledAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "trigger": {
+                      "type": "string"
+                    },
+                    "startedBy": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "type": {
+                          "type": "string"
+                        },
+                        "id": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "uuid"
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "id"
+                      ]
+                    },
+                    "status": {
+                      "type": "string"
+                    },
+                    "attempt": {
+                      "type": "integer"
+                    },
+                    "startedAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "finishedAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "nextAttemptAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "error": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "traceparent": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "key": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "default": null
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "job",
+                    "scheduledAt",
+                    "trigger",
+                    "status",
+                    "attempt"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed or fails validation, or a tenant is required.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller lacks the permission, the feature is off, or the tenant is suspended or does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The resource does not exist or is not visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Run a failed entry of a queued job again; needs the job's own run permission. 409 Jobs.Runs.NotFailed for anything else.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -7487,6 +7733,14 @@
                           },
                           "canBeStarted": {
                             "type": "boolean"
+                          },
+                          "queue": {
+                            "type": "boolean",
+                            "default": false
+                          },
+                          "canRetry": {
+                            "type": "boolean",
+                            "default": false
                           }
                         },
                         "required": [
@@ -7631,6 +7885,14 @@
                     },
                     "canBeStarted": {
                       "type": "boolean"
+                    },
+                    "queue": {
+                      "type": "boolean",
+                      "default": false
+                    },
+                    "canRetry": {
+                      "type": "boolean",
+                      "default": false
                     }
                   },
                   "required": [
@@ -7772,6 +8034,14 @@
                     },
                     "canBeStarted": {
                       "type": "boolean"
+                    },
+                    "queue": {
+                      "type": "boolean",
+                      "default": false
+                    },
+                    "canRetry": {
+                      "type": "boolean",
+                      "default": false
                     }
                   },
                   "required": [
@@ -7827,13 +8097,99 @@
         }
       }
     },
+    "/api/v1/jobs/{jobName}/actions/retry-failed": {
+      "post": {
+        "operationId": "jobsJobsRetryFailed",
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Run every failed entry of a queued job again; needs the job's own run permission. 404 for a job that is not queued.",
+        "x-eolent-permission": "Jobs.Runs.Read",
+        "x-eolent-tenancy": "tenantScoped",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "jobName",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Run every failed entry of a queued job again; needs the job's own run permission. 404 for a job that is not queued.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "count": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "count"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed or fails validation, or a tenant is required.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller lacks the permission, the feature is off, or the tenant is suspended or does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The resource does not exist or is not visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/jobs/{jobName}/actions/run": {
       "post": {
         "operationId": "jobsJobsRun",
         "tags": [
           "jobs"
         ],
-        "summary": "Start a run of a job of the current tenant now; needs the job's own run permission and an Idempotency-Key. 409 Jobs.Runs.AlreadyRunning when a run of the job is in progress.",
+        "summary": "Start a run of a job of the current tenant now; needs the job's own run permission and an Idempotency-Key. 409 Jobs.Runs.AlreadyRunning when a run of the job is in progress, Jobs.Runs.QueuedJob for a queued job.",
         "x-eolent-permission": "Jobs.Runs.Read",
         "x-eolent-tenancy": "tenantScoped",
         "security": [
@@ -7864,7 +8220,7 @@
         ],
         "responses": {
           "202": {
-            "description": "Start a run of a job of the current tenant now; needs the job's own run permission and an Idempotency-Key. 409 Jobs.Runs.AlreadyRunning when a run of the job is in progress.",
+            "description": "Start a run of a job of the current tenant now; needs the job's own run permission and an Idempotency-Key. 409 Jobs.Runs.AlreadyRunning when a run of the job is in progress, Jobs.Runs.QueuedJob for a queued job.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7951,6 +8307,13 @@
                         "string",
                         "null"
                       ]
+                    },
+                    "key": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "default": null
                     }
                   },
                   "required": [
@@ -8006,7 +8369,7 @@
             }
           },
           "409": {
-            "description": "Start a run of a job of the current tenant now; needs the job's own run permission and an Idempotency-Key. 409 Jobs.Runs.AlreadyRunning when a run of the job is in progress.",
+            "description": "Start a run of a job of the current tenant now; needs the job's own run permission and an Idempotency-Key. 409 Jobs.Runs.AlreadyRunning when a run of the job is in progress, Jobs.Runs.QueuedJob for a queued job.",
             "content": {
               "application/problem+json": {
                 "schema": {

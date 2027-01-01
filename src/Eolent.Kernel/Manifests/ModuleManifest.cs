@@ -257,7 +257,18 @@ public sealed record ManifestJob
 
     public ManifestJobRetry Retry { get; init; } = new();
 
-    public MissedRuns MissedRuns { get; init; } = MissedRuns.RunOnce;
+    public MissedRuns MissedRuns
+    {
+        get => _missedRuns ?? MissedRuns.RunOnce;
+        init => _missedRuns = value;
+    }
+
+    /// <summary>Whether the manifest says <c>missedRuns</c>, which a queued job must not.</summary>
+    internal bool DeclaresMissedRuns => _missedRuns is not null;
+
+    private readonly MissedRuns? _missedRuns;
+
+    public bool Queue { get; init; }
 
     public string? RunPermission { get; init; }
 }

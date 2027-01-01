@@ -52,6 +52,8 @@ A new entity has an import by default when it has a create and screens (`--ui`);
 
 `job add` wires the jobs module into the host the first time (the `Eolent.Jobs` reference and version, `JobsModule`, `AddEolentJobs`, `MapEolentJobs`, the usings and the `THIRD-PARTY.md` row); the job's body goes on past a failed item and fails the run at the end, a test shows how to build a `JobContext`, and the answer names `eolent migrations add AddJobs`, the run's `Idempotency-Key` header and the endpoint that reads a run.
 
+`job add --queue` adds a queued job instead (`spec/jobs.md` section 9): the class does one entry, identified by `JobContext.Key`, the manifest entry has `"queue": true` and a run permission, and the answer says how code adds an entry (`IJobEntries.Add(job, key)`, saved with the change) and how a failed entry is run again. It takes no schedule and no `host` tenancy.
+
 Everything the commands write or edit is in the layout of `dotnet format --verify-no-changes` (the usings sorted, System first, whatever the application's prefix).
 
 `migrations add` and `migrations apply` call `dotnet ef` in the host; a host that was never restored (a fresh application), or whose project file changed since its last restore (a module was wired in), is restored first, because `dotnet ef` cannot read it otherwise.

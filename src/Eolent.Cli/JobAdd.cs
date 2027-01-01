@@ -25,7 +25,7 @@ public sealed partial class CliApp
 
     private static string? JobAdd(Session session, Args args)
     {
-        var problem = Check(args, ["tenancy", "cron", "time-zone", "calendar", "no-run-permission", "prefix"], 4);
+        var problem = Check(args, ["tenancy", "cron", "time-zone", "calendar", "no-run-permission", "queue", "prefix"], 4);
         if (problem is not null)
         {
             return problem;
@@ -79,6 +79,23 @@ public sealed partial class CliApp
             }
         }
 
+        // A queued job runs one entry at a time, added by code (spec/jobs.md section 9): it has no times of its own, is always of a tenant, and a failed entry is run again with its run permission.
+        var queue = args.Flag("queue");
+        if (queue && cron is not null)
+        {
+            return "a queued job has no schedule: it runs one entry at a time, as code adds them; leave out --cron, --time-zone and --calendar";
+        }
+
+        if (queue && tenancy == "host")
+        {
+            return "a queued job is of a tenant: --tenancy is perTenant (the default) or boundTenant with --queue";
+        }
+
+        if (queue && args.Flag("no-run-permission"))
+        {
+            return "a queued job needs its run permission, which runs a failed entry again: leave out --no-run-permission";
+        }
+
         var root = HostWiring.FindRoot(session.WorkingDirectory);
         if (root is null)
         {
@@ -103,7 +120,7 @@ public sealed partial class CliApp
         }
 
         var className = string.Concat(rest.Split('.')) + "Job";
-        var job = new JobRequest(name, className, tenancy, cron, zone, calendar, !args.Flag("no-run-permission"));
+        var job = new JobRequest(name, className, tenancy, cron, zone, calendar, !args.Flag("no-run-permission"), queue);
 
         // A job of that name with another definition stops the command before anything is written.
         try
@@ -124,7 +141,7 @@ public sealed partial class CliApp
         }
         else
         {
-            session.WriteFile(classFile, JobCode(ns, job));
+            session.WriteFile(classFile, queue ? QueuedJobCode(ns, job) : JobCode(ns, job));
         }
         // The test shows how a test builds a JobContext; it is the author's once it exists, and a module without a test project gets none.
         var tests = Path.Combine(root, "tests", ns + ".Tests");
@@ -139,7 +156,7 @@ public sealed partial class CliApp
         }
         else
         {
-            session.WriteFile(testFile, JobTestCode(ns, job));
+            session.WriteFile(testFile, queue ? QueuedJobTestCode(ns, job) : JobTestCode(ns, job));
         }
 
         session.Edit(moduleClass, "register " + className + " as the job " + name, code => AddJobRegistration(code, ns, className));
@@ -155,10 +172,25 @@ public sealed partial class CliApp
             return null;
         }
 
-        session.Next.Add("write what the job does in " + Path.Combine(application, className + ".cs") + " (ItemsAsync and RunItemAsync): through the module's services and the unit of work, safe to run again for the same occurrence");
+        const string Migration = "eolent migrations add AddJobs   (the tables of the jobs module), then dotnet restore and commit the packages.lock.json files that change";
+        if (queue)
+        {
+            session.Next.Add("write what one entry does in " + classFile + " (HandleAsync): through the module's services and the unit of work, safe to run again for the same key");
+            session.Next.Add("add an entry where the change happens: take IJobEntries (Eolent.Kernel.Jobs) in the service and call entries.Add(" + className + ".Name, key) before it saves; the entry is saved with the change or not at all. The key says what to work on (the record's id); it must not hold personal data or a secret");
+            if (wired)
+            {
+                session.Next.Add(Migration);
+            }
+
+            session.Next.Add("grant " + RunPermissionOf(module, tenancy) + " to the roles that may run a failed entry again: POST /api/v1/job-runs/{jobRunId}/actions/retry, or all failed entries with POST /api/v1/jobs/" + name + "/actions/retry-failed");
+            session.Next.Add("each entry is a run with its key: list them with GET /api/v1/job-runs and read one with GET /api/v1/job-runs/{jobRunId}; both need Jobs.Runs.Read");
+            return null;
+        }
+
+        session.Next.Add("write what the job does in " + classFile + " (ItemsAsync and RunItemAsync): through the module's services and the unit of work, safe to run again for the same occurrence");
         if (wired)
         {
-            session.Next.Add("eolent migrations add AddJobs   (the tables of the jobs module), then dotnet restore and commit the packages.lock.json files that change");
+            session.Next.Add(Migration);
         }
 
         var host = tenancy == "host";
@@ -218,7 +250,7 @@ public sealed partial class CliApp
         return !session.Failed;
     }
 
-    private sealed record JobRequest(string Name, string ClassName, string Tenancy, string? Cron, string? TimeZone, string? Calendar, bool RunPermission);
+    private sealed record JobRequest(string Name, string ClassName, string Tenancy, string? Cron, string? TimeZone, string? Calendar, bool RunPermission, bool Queue);
 
     private static string RunPermissionOf(string module, string tenancy) => tenancy == "host" ? module + ".HostJobs.Run" : module + ".Jobs.Run";
 
@@ -335,6 +367,94 @@ public sealed partial class CliApp
             """.Replace("\r\n", "\n", StringComparison.Ordinal);
     }
 
+    private static string QueuedJobCode(string ns, JobRequest job)
+    {
+        var tenancy = job.Tenancy == "boundTenant"
+            ? "Its entries are of the bound tenant of the module, and each runs with that tenant's context."
+            : "Each entry is of the tenant that added it and runs in that tenant's context: never loop over tenants here.";
+        return $$"""
+            using System;
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Eolent.Kernel.Jobs;
+
+            namespace {{ns}}.Application;
+
+            /// <summary>
+            /// The queued job <c>{{job.Name}}</c> (spec/jobs.md section 9): one entry is one run, with a key that says what to work on. {{tenancy}} Code adds an entry with
+            /// <see cref="IJobEntries"/> in the unit of work of the change that causes it.
+            /// </summary>
+            /// <remarks>
+            /// Do the work through the module's services and save through the unit of work, so validation, events and audit apply (the changes are audited with the <c>system</c> actor naming the job).
+            /// The work must be safe to run again for the same key (upsert on a natural key, pass an outside service's idempotency key): an attempt that was interrupted runs again, and a person may run
+            /// a failed entry again. Entries have no order among themselves. A failed attempt is an exception; after the last attempt the entry stays failed. Observe the cancellation token: it is
+            /// cancelled at the job's timeout and when the application stops.
+            /// </remarks>
+            public sealed class {{job.ClassName}} : IJob
+            {
+                /// <summary>The job's name in the manifest.</summary>
+                public const string Name = "{{job.Name}}";
+
+                /// <inheritdoc />
+                public async Task RunAsync(JobContext context, CancellationToken cancellationToken)
+                {
+                    ArgumentNullException.ThrowIfNull(context);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var key = context.Key ?? throw new InvalidOperationException($"{Name} is a queued job: it runs one entry, which has a key.");
+                    await HandleAsync(key, cancellationToken).ConfigureAwait(false);
+                }
+
+                // The work of one entry: ask for the module's services in the constructor (the job is resolved from a scope of its own for every attempt). A record that is gone by now is not a failure.
+                private static Task HandleAsync(string key, CancellationToken cancellationToken) => Task.CompletedTask;
+            }
+
+            """.Replace("\r\n", "\n", StringComparison.Ordinal);
+    }
+
+    private static string QueuedJobTestCode(string ns, JobRequest job)
+    {
+        return $$"""
+            using System;
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Eolent.Kernel.Jobs;
+            using {{ns}}.Application;
+
+            namespace {{ns}}.Tests;
+
+            /// <summary>One entry of the queued job <c>{{job.Name}}</c> run directly, the way the scheduler runs one attempt: a test builds the <see cref="JobContext"/> itself.</summary>
+            public sealed class {{job.ClassName}}Tests
+            {
+                // What the scheduler passes: the job's name, the run, the tenant of the entry (set it with AmbientTenantContext.Use when the work reads tenant data), when the entry was added, the attempt of the attempts allowed, and the key.
+                private static JobContext Context(string? key, int attempt = 1) => new({{job.ClassName}}.Name, Guid.CreateVersion7(), Guid.Parse("aaaaaaaa-0000-4000-8000-000000000001"), DateTimeOffset.UtcNow, JobTrigger.Queue, attempt, 3) { Key = key };
+
+                [Fact]
+                public async Task An_entry_succeeds()
+                {
+                    var job = new {{job.ClassName}}();
+                    await job.RunAsync(Context("key-1"), CancellationToken.None);
+                }
+
+                [Fact]
+                public async Task A_run_without_a_key_fails()
+                {
+                    var job = new {{job.ClassName}}();
+                    await Assert.ThrowsAsync<InvalidOperationException>(() => job.RunAsync(Context(null), CancellationToken.None));
+                }
+
+                [Fact]
+                public async Task A_cancelled_run_stops()
+                {
+                    using var cancelled = new CancellationTokenSource();
+                    await cancelled.CancelAsync();
+                    var job = new {{job.ClassName}}();
+                    await Assert.ThrowsAnyAsync<OperationCanceledException>(() => job.RunAsync(Context("key-1"), cancelled.Token));
+                }
+            }
+
+            """.Replace("\r\n", "\n", StringComparison.Ordinal);
+    }
+
     /// <summary>Adds <c>services.AddEolentJob&lt;TJob&gt;(TJob.Name);</c> at the end of <c>ConfigureServices</c>, and the using of the kernel's jobs.</summary>
     internal static string AddJobRegistration(string code, string ns, string className)
     {
@@ -397,6 +517,11 @@ public sealed partial class CliApp
         }
 
         entry["tenancy"] = job.Tenancy;
+        if (job.Queue)
+        {
+            entry["queue"] = true;
+        }
+
         if (job.RunPermission)
         {
             entry["runPermission"] = permission;
