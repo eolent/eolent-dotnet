@@ -161,7 +161,8 @@ internal sealed class KafkaIntake(KafkaOptions options, IServiceScopeFactory sco
             return new IntakeResult(IntakeOutcome.Repeated);
         }
 
-        await context.Set<KafkaMessageRow>().Where(m => m.TenantKey == tenant && m.Inbound && m.Topic == topic && m.MessageKey == hash).ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
+        // Only a failed one: a copy read at the same moment may have stored its entry since the look above, and that one must stay.
+        await context.Set<KafkaMessageRow>().Where(m => m.TenantKey == tenant && m.Inbound && m.Topic == topic && m.MessageKey == hash && m.FailedAt != null).ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
         var row = new KafkaMessageRow { Id = services.GetRequiredService<IIdGenerator>().NewId(), TenantKey = tenant, Inbound = true, Topic = topic, MessageKey = hash, Json = json, CreatedAt = now };
         context.Add(row);
         services.GetRequiredService<IJobEntries>().Add(HandleJob.Name, row.Id.ToString("D", CultureInfo.InvariantCulture));
