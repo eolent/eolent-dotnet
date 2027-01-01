@@ -72,14 +72,18 @@ public sealed class AuditChangeRecorder
             }
         }
 
-        // A record whose row did not change, such as an imported one: its texts are still an update of it.
-        foreach (var group in texts.Where(g => !told.Contains(g.Key)))
+        // A record whose row did not change, such as an imported one: its texts are still an update of it, when its entity is audited.
+        foreach (var group in texts.Where(g => !told.Contains(g.Key) && Audited(g.Key.Entity)))
         {
             events.Add(_factory.CreateChange(AuditKind.Update, group.Key.Entity, group.Key.Id, _tenant.RequireTenantId(), [.. group], null));
         }
 
         return events;
     }
+
+    // A translation names its record's entity as the audit log does, "Module.Entity".
+    private bool Audited(string resourceType)
+        => _catalog.Manifests.Any(m => m.Entities.Any(e => e.Auditing && string.Equals(ManifestNaming.PascalModule(m.Name) + "." + e.Name, resourceType, StringComparison.Ordinal)));
 
     private static AuditChange Text(EntityEntry<TranslationRow> entry)
     {
