@@ -21,6 +21,9 @@ internal sealed class PreparedRow
 
     public JsonObject Values { get; } = [];
 
+    // The reference fields that were resolved through a tombstone, to what an erasure left behind.
+    public HashSet<string> Erased { get; } = new(StringComparer.Ordinal);
+
     // The legacy identifier each reference field points to; the new id is looked up in the map.
     public List<(PlanField Field, string LegacyId)> References { get; } = [];
 
@@ -259,6 +262,64 @@ internal static class LoadValues
         return value is null ? (null, null) : Typed(plan, field, Nullable.GetUnderlyingType(field.Property.PropertyType) ?? field.Property.PropertyType, value, prepared);
     }
 
+    // An old value of the history as the field would hold it; false when it cannot be read as the field's type.
+    public static bool TryCarry(LoadPlan plan, PlanField field, object? value, out JsonNode? node)
+    {
+        node = null;
+        try
+        {
+            if (value is LoadBadValue)
+            {
+                return false;
+            }
+
+            if (value is not null && field.Transform is { } transform)
+            {
+                value = transform.Apply(value);
+            }
+
+            if (value is string blank && blank.Trim().Length == 0)
+            {
+                value = null;
+            }
+
+            if (value is null)
+            {
+                return true;
+            }
+
+            if (field.Rule.Map is { } map)
+            {
+                value = map.TryGetValue(Text(value, field.Name), out var mapped) ? Scalar(mapped)
+                    : field.Rule.Else is { } otherwise ? Scalar(otherwise)
+                    : throw new LoadRowException(LoadRowException.UnknownValue, field.Name);
+            }
+
+            if (value is string s)
+            {
+                Checked(s, field.Name);
+                value = s.Trim();
+            }
+
+            var type = Nullable.GetUnderlyingType(field.Property.PropertyType) ?? field.Property.PropertyType;
+            if (type.IsEnum)
+            {
+                // Only a name of the enum: any other text is not carried.
+                var name = Text(value, field.Name);
+                var known = Enum.GetNames(type).FirstOrDefault(n => string.Equals(n, name, StringComparison.OrdinalIgnoreCase));
+                node = known is null ? null : JsonValue.Create(known);
+                return known is not null;
+            }
+
+            node = Typed(plan, field, type, value, new PreparedRow()).Node;
+            return true;
+        }
+        catch (LoadRowException)
+        {
+            return false;
+        }
+    }
+
     private static (JsonNode Node, string Canonical) Typed(LoadPlan plan, PlanField planned, Type type, object value, PreparedRow prepared)
     {
         var field = planned.Name;
@@ -320,7 +381,7 @@ internal static class LoadValues
     // A moment without a zone is read in the zone of the mapping: a time that does not exist is moved forward by the gap, a time that exists twice is the earlier one (section 12.1).
     internal static DateTimeOffset? Moment(TimeZoneInfo zone, object value) => Moment(zone, value, out _);
 
-    private static DateTimeOffset? Moment(TimeZoneInfo zone, object value, out bool inexact)
+    internal static DateTimeOffset? Moment(TimeZoneInfo zone, object value, out bool inexact)
     {
         inexact = false;
         DateTime local;

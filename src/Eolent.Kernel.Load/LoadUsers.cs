@@ -27,9 +27,9 @@ internal static class LoadUsers
 {
     private static readonly string[] Header = ["oldId", "signInName", "email", "active", "userId"];
 
-    // The user of each old user id, null for one that has none. Writes the file.
+    // The user of each old user id, null for one that has none. Writes the file, unless told not to.
     public static async Task<Dictionary<string, Guid?>> ResolveAsync(
-        ILoadSnapshot snapshot, MappingUsers mapping, IReadOnlyList<string> secretColumns, string path, IServiceProvider services, CancellationToken cancellationToken)
+        ILoadSnapshot snapshot, MappingUsers mapping, IReadOnlyList<string> secretColumns, string path, IServiceProvider services, CancellationToken cancellationToken, bool write = true)
     {
         string?[] names = [mapping.Key, mapping.SignInName, mapping.Email, mapping.Active];
         bool Secret(string column) => LoadPlan.IsSecretName(column) || secretColumns.Contains(mapping.From + "." + column, StringComparer.Ordinal);
@@ -80,7 +80,11 @@ internal static class LoadUsers
 
         // Old users that are gone keep their line.
         rows.AddRange(written.Values);
-        Write(path, rows);
+        if (write)
+        {
+            Write(path, rows);
+        }
+
         return users;
     }
 
@@ -92,13 +96,13 @@ internal static class LoadUsers
             return lines;
         }
 
-        var records = Parse(File.ReadAllText(path, Encoding.UTF8));
+        var records = LoadCsv.Parse(File.ReadAllText(path, Encoding.UTF8));
         if (records.Count == 0 || !records[0].SequenceEqual(Header))
         {
             throw new LoadRefusedException($"The users file does not begin with \"{string.Join(',', Header)}\"; it is left as it is.");
         }
 
-        foreach (var record in records.Skip(1))
+        foreach (var record in records.Skip(1).Select(static r => r.Select(LoadCsv.Unguard).ToArray()))
         {
             if (record.Length != Header.Length || !lines.TryAdd(record[0], record))
             {
@@ -111,77 +115,12 @@ internal static class LoadUsers
 
     private static void Write(string path, List<string[]> rows)
     {
-        var text = new StringBuilder().AppendJoin(',', Header).Append('\n');
+        var text = new StringBuilder(LoadCsv.Line(Header));
         foreach (var row in rows)
         {
-            text.AppendJoin(',', row.Select(Quote)).Append('\n');
+            text.Append(LoadCsv.Line(row.Select(LoadCsv.Guard)));
         }
 
         LoadFiles.Write(path, text.ToString());
-    }
-
-    // A value that a spreadsheet would run as a formula is held back by an apostrophe, except in the columns that are read back.
-    private static string Quote(string value, int column)
-    {
-        if (column is 1 or 2 && value.Length > 0 && value[0] is '=' or '+' or '-' or '@' or '\t' or '\r')
-        {
-            value = "'" + value;
-        }
-
-        return value.AsSpan().IndexOfAny(",\"\r\n") < 0 ? value : "\"" + value.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"";
-    }
-
-    // RFC 4180; a spreadsheet may add a byte order mark and end lines with CR LF.
-    private static List<string[]> Parse(string text)
-    {
-        var records = new List<string[]>();
-        var values = new List<string>();
-        var value = new StringBuilder();
-        var quoted = false;
-        for (var i = text.StartsWith('\uFEFF') ? 1 : 0; i < text.Length; i++)
-        {
-            var c = text[i];
-            if (quoted)
-            {
-                if (c != '"')
-                {
-                    value.Append(c);
-                }
-                else if (i + 1 < text.Length && text[i + 1] == '"')
-                {
-                    value.Append(text[++i]);
-                }
-                else
-                {
-                    quoted = false;
-                }
-            }
-            else if (c == '"')
-            {
-                quoted = true;
-            }
-            else if (c is ',' or '\n')
-            {
-                values.Add(value.ToString());
-                value.Clear();
-                if (c == '\n')
-                {
-                    records.Add([.. values]);
-                    values.Clear();
-                }
-            }
-            else if (c != '\r')
-            {
-                value.Append(c);
-            }
-        }
-
-        if (value.Length > 0 || values.Count > 0)
-        {
-            values.Add(value.ToString());
-            records.Add([.. values]);
-        }
-
-        return [.. records.Where(static r => r is not [""])];
     }
 }
