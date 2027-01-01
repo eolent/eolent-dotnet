@@ -119,6 +119,22 @@ internal sealed class ReportEntity
 
     public string? DisplayField { get; set; }
 
+    /// <summary>The owner's columns of the list after the one that names the record: property names and <c>createdAt</c>, in their order; absent, they are chosen.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<string>? Columns { get; set; }
+
+    /// <summary>The owner's texts that <c>q</c> searches besides what names the record: property names; absent, the texts of the list that are a code or a number by their name or unique alone; never one with a list of values.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<string>? SearchBy { get; set; }
+
+    /// <summary>The properties the list can be sorted by besides the order of the key (<c>id</c>), and <c>createdAt</c> and <c>updatedAt</c>: the owner's to change.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<string>? SortBy { get; set; }
+
+    /// <summary>The properties the list can be filtered by besides <c>id</c>: the owner's to change.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<string>? FilterBy { get; set; }
+
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Note { get; set; }
 
@@ -195,6 +211,10 @@ internal sealed class ReportTable
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<List<string>>? Unique { get; set; }
 
+    /// <summary>The columns that lead an index.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<string>? Indexed { get; set; }
+
     public List<ReportColumn> Columns { get; set; } = [];
 }
 
@@ -207,6 +227,23 @@ internal sealed class ReportKey
     public string DatabaseType { get; set; } = "";
 
     public bool Generated { get; set; }
+
+    /// <summary>The database gives the key by a default (a sequence, a function), not as an identity column.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool FromDefault { get; set; }
+
+    /// <summary>Whether people use the key as a number; asked where the key is a whole number and no field names a record.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ReportShownKey? Shown { get; set; }
+}
+
+internal sealed class ReportShownKey
+{
+    /// <summary><c>yes</c>, <c>no</c> or null: without an answer the key stays on the server.</summary>
+    public string? Answer { get; set; }
+
+    /// <summary>The name of the read-only property that shows the key after yes.</summary>
+    public string Property { get; set; } = "number";
 }
 
 internal sealed class ReportAdoption
@@ -257,6 +294,10 @@ internal sealed class ReportColumn
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ReportReference? References { get; set; }
 
+    /// <summary>A reference that no foreign key holds: proposed from the name, or written by the owner. It holds only when the owner answers <c>yes</c>.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ReportDeclaredReference? DeclaredReference { get; set; }
+
     /// <summary>The name has an abbreviation the owner should confirm.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool ConfirmName { get; set; }
@@ -281,6 +322,23 @@ internal sealed class ReportReference
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Entity { get; set; }
+
+    /// <summary>True when a foreign key that the database enforces holds it; without that the generated property is optional.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? Enforced { get; set; }
+}
+
+internal sealed class ReportDeclaredReference
+{
+    /// <summary>The table whose primary key the column holds.</summary>
+    public string Table { get; set; } = "";
+
+    /// <summary><c>yes</c>, <c>no</c> or null.</summary>
+    public string? Answer { get; set; }
+
+    /// <summary>The rows whose value names no row of the table, when they were counted.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? RowsWithoutTarget { get; set; }
 }
 
 internal sealed class ReportCode

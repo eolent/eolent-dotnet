@@ -42,7 +42,7 @@ internal static class EntityNames
     private static readonly string[] Suffixes = ["Attribute", "Collection", "Delegate", "Dictionary", "Enum", "EventArgs", "EventHandler", "Exception", "Ex", "Impl", "New", "Permission", "Queue", "Stack", "Stream"];
 
     // The members of every entity: C# does not allow a member with the name of its type.
-    private static readonly HashSet<string> Members = new(StringComparer.Ordinal) { "CreatedAt", "CreatedBy", "DeletedAt", "DeletedBy", "Id", "TenantId", "UpdatedAt", "UpdatedBy", "Version" };
+    private static readonly HashSet<string> Members = new(StringComparer.Ordinal) { "CreatedAt", "CreatedBy", "DeletedAt", "DeletedBy", "Id", "LegacyId", "TenantId", "UpdatedAt", "UpdatedBy", "Version" };
 
     private static readonly string[] Namespaces = ["Api", "Application", "Contracts", "Domain", "Eolent", "Infrastructure", "Microsoft", "System"];
 

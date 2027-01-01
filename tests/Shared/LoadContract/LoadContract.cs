@@ -7,23 +7,29 @@ using System.Threading;
 using System.Threading.Tasks;
 using Eolent.Audit.Api;
 using Eolent.Audit.Infrastructure;
+using Eolent.Files.Api;
+using Eolent.Files.Application;
 using Eolent.Jobs.Infrastructure;
 using Eolent.Kernel.Authorization;
 using Eolent.Kernel.Load;
 using Eolent.Kernel.Loading;
 using Eolent.Kernel.Modules;
+using Eolent.Kernel.Settings;
 using Eolent.Kernel.Tenants;
 using Eolent.Mail.Infrastructure;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
 namespace Eolent.Kernel.Data.LoadContract;
 
 /// <summary>The load of old data (spec/load.md) on a real database: what is written, what is refused, going on after a stop, and the silence.</summary>
-public abstract class LoadContract : IDisposable
+public abstract partial class LoadContract : IDisposable
 {
     protected static readonly Guid TenantA = Guid.Parse("aaaaaaaa-0000-4000-8000-000000000001");
     private static readonly Guid TenantB = Guid.Parse("bbbbbbbb-0000-4000-8000-000000000002");
@@ -67,6 +73,22 @@ public abstract class LoadContract : IDisposable
         GC.SuppressFinalize(this);
     }
 
+    private sealed class WithFilesModelKey : IModelCacheKeyFactory
+    {
+        public object Create(DbContext context, bool designTime) => (context.GetType(), "files", designTime);
+    }
+
+    private sealed class LoadHostEnvironment : IHostEnvironment
+    {
+        public string EnvironmentName { get; set; } = "Testing";
+
+        public string ApplicationName { get; set; } = "load-contract";
+
+        public string ContentRootPath { get; set; } = AppContext.BaseDirectory;
+
+        public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
+    }
+
     protected sealed class Host(ServiceProvider services, string connectionString) : IAsyncDisposable
     {
         public ServiceProvider Services { get; } = services;
@@ -78,7 +100,7 @@ public abstract class LoadContract : IDisposable
         public ValueTask DisposeAsync() => Services.DisposeAsync();
     }
 
-    protected async Task<Host> HostAsync(string? connectionString = null, Logs? logs = null)
+    protected async Task<Host> HostAsync(string? connectionString = null, Logs? logs = null, bool updates = true, Action<IServiceCollection>? configure = null, bool files = false, bool resolvesErased = false)
     {
         var connection = connectionString ?? NewDatabase();
         var services = new ServiceCollection();
@@ -95,17 +117,39 @@ public abstract class LoadContract : IDisposable
         {
             b.AddModule(new AuditModule());
             b.AddModule(new SalesModule());
+            if (files)
+            {
+                b.AddModule(new FilesModule(new FilesOptions { Folder = Path.Combine(_folder, "store") }));
+            }
         });
+        if (files)
+        {
+            services.AddRecordFiles<Invoice>("sales", static i => i.Id);
+            services.AddRecordFiles<Project>("sales", static p => p.Id);
+            services.AddSingleton<IHostEnvironment>(new LoadHostEnvironment());
+            services.AddSingleton<ISettingStore, InMemorySettingStore>();
+            services.AddEolentSettings();
+        }
+
         services.AddSingleton<IModuleModel, AuditModel>();
         services.AddSingleton<IModuleModel, JobsModel>();
         services.AddSingleton<IModuleModel, MailModel>();
         services.AddEolentTenancy();
-        services.AddEolentData<LoadContext>((_, options) => UseProvider(options, connection));
+        services.AddEolentData<LoadContext>((_, options) =>
+        {
+            UseProvider(options, connection);
+            if (files)
+            {
+                // EF keeps one model for a context type: the one with the files tables is another.
+                options.ReplaceService<IModelCacheKeyFactory, WithFilesModelKey>();
+            }
+        });
         services.AddEolentAudit();
         services.AddEolentOutbox();
         services.AddEolentLoad();
-        services.AddSalesWriters();
+        services.AddSalesWriters(updates, deletesInvoices: files, resolvesErased: resolvesErased);
         services.AddSingleton<Switches>();
+        configure?.Invoke(services);
         var host = new Host(services.BuildServiceProvider(validateScopes: true), connection);
         if (connectionString is null)
         {
@@ -117,7 +161,7 @@ public abstract class LoadContract : IDisposable
         return host;
     }
 
-    private static List<Dictionary<string, object?>> Clients(int count = Customers) => [.. Enumerable.Range(1, count).Select(static i => new Dictionary<string, object?>
+    protected static List<Dictionary<string, object?>> Clients(int count = Customers) => [.. Enumerable.Range(1, count).Select(static i => new Dictionary<string, object?>
     {
         ["id"] = i,
         ["code"] = $"C{i:000}",
@@ -137,7 +181,7 @@ public abstract class LoadContract : IDisposable
         ["paid"] = "2024-03-06T10:00:00",
     })];
 
-    private void Write(string table, IReadOnlyList<Dictionary<string, object?>> rows) => File.WriteAllText(Path.Combine(_folder, table + ".json"), JsonSerializer.Serialize(rows));
+    protected void Write(string table, IReadOnlyList<Dictionary<string, object?>> rows) => File.WriteAllText(Path.Combine(_folder, table + ".json"), JsonSerializer.Serialize(rows));
 
     protected void WriteSample()
     {
@@ -145,8 +189,9 @@ public abstract class LoadContract : IDisposable
         Write("bills", Bills());
     }
 
-    protected Task<LoadResult> RunAsync(Host host, Guid? tenant = null, LoadKey? key = null, string mapping = Mapping, int batchSize = 10, ILoadSource? source = null, CancellationToken cancellationToken = default)
-        => LoadRunner.RunAsync(host.Services, new LoadRequest { Mapping = LoadMapping.Parse(mapping), Source = source ?? new FolderLoadSource(_folder), TenantId = tenant ?? TenantA, Key = key ?? Key, BatchSize = batchSize }, cancellationToken);
+    protected Task<LoadResult> RunAsync(Host host, Guid? tenant = null, LoadKey? key = null, string mapping = Mapping, int batchSize = 10, ILoadSource? source = null, string? usersFile = null,
+        string[]? overwrite = null, bool deleteGone = false, Func<LoadConfirmation, CancellationToken, Task<bool>>? confirm = null, CancellationToken cancellationToken = default)
+        => LoadRunner.RunAsync(host.Services, new LoadRequest { Mapping = LoadMapping.Parse(mapping), Source = source ?? new FolderLoadSource(_folder), TenantId = tenant ?? TenantA, Key = key ?? Key, BatchSize = batchSize, UsersFile = usersFile, Overwrite = overwrite ?? [], DeleteGone = deleteGone, Confirm = confirm }, cancellationToken);
 
     protected static async Task<T> ReadAsync<T>(Host host, Guid tenantId, Func<LoadContext, Task<T>> read)
     {
@@ -186,7 +231,7 @@ public abstract class LoadContract : IDisposable
 
     // The number of records that the load entries of an entity counted.
     private static async Task<int> CountedAsync(Host host, string entity)
-        => (await EventsAsync(host)).Select(static e => e.GetProperty("data")).Where(d => d.GetProperty("action").GetString() == "load" && d.GetProperty("resource").GetProperty("type").GetString() == entity)
+        => (await EventsAsync(host)).Select(static e => e.GetProperty("data")).Where(d => d.TryGetProperty("action", out var action) && action.GetString() == "load" && d.GetProperty("resource").GetProperty("type").GetString() == entity)
             .Sum(static d => d.GetProperty("count").GetInt32());
 
     [Fact]
@@ -256,6 +301,84 @@ public abstract class LoadContract : IDisposable
         Assert.Contains(await EventsAsync(host), static e => e.GetProperty("type").GetString() == "sales.customer.created");
     }
 
+    // The database took the commit and only its answer was lost: a batch that is written again would be refused for keys that are its own.
+    private sealed class LoseTheAnswerOfACommit : DbTransactionInterceptor, ISaveChangesInterceptor
+    {
+        public bool Armed { get; set; }
+
+        // When set, the loss is armed by the save of a map row of this kind: "history:" or "file:".
+        public string? AtSaveOf { get; init; }
+
+        public ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            if (AtSaveOf is { } kind && Lost == 0 && eventData.Context!.ChangeTracker.Entries<LoadMapRow>().Any(e => e.State == EntityState.Added && e.Entity.Entity.StartsWith(kind, StringComparison.Ordinal)))
+            {
+                Armed = true;
+            }
+
+            return ValueTask.FromResult(result);
+        }
+
+        public int Lost { get; private set; }
+
+        // The connection is lost before the database got the commit, so nothing of the transaction stays.
+        public bool BeforeItArrives { get; init; }
+
+        public override ValueTask<InterceptionResult> TransactionCommittingAsync(System.Data.Common.DbTransaction transaction, TransactionEventData eventData, InterceptionResult result, CancellationToken cancellationToken = default)
+        {
+            if (Armed && BeforeItArrives)
+            {
+                Armed = false;
+                Lost++;
+                throw new TimeoutException("the connection was lost before the commit");
+            }
+
+            return ValueTask.FromResult(result);
+        }
+
+        public override Task TransactionCommittedAsync(System.Data.Common.DbTransaction transaction, TransactionEndEventData eventData, CancellationToken cancellationToken = default)
+        {
+            if (!Armed)
+            {
+                return Task.CompletedTask;
+            }
+
+            Armed = false;
+            Lost++;
+            // Transient for every provider: the execution strategy would repeat it.
+            throw new TimeoutException("the connection was lost after the commit");
+        }
+    }
+
+    [Fact]
+    public async Task A_batch_whose_commit_arrived_before_the_connection_was_lost_is_not_written_again()
+    {
+        WriteSample();
+        await using var whole = await HostAsync();
+        await RunAsync(whole);
+        var lose = new LoseTheAnswerOfACommit();
+        await using var cut = await HostAsync(configure: services => services.ConfigureDbContext<LoadContext>(options => options.AddInterceptors(lose)));
+        var creates = 0;
+        cut.Switches.Before = _ =>
+        {
+            // The commit of the second batch.
+            lose.Armed |= ++creates == 11;
+            return Task.CompletedTask;
+        };
+
+        var failure = await Assert.ThrowsAsync<LoadFailedException>(() => RunAsync(cut));
+
+        Assert.Equal(1, lose.Lost);
+        Assert.StartsWith("The run stopped: ", failure.Message, StringComparison.Ordinal);
+        cut.Switches.Before = null;
+        var result = await RunAsync(cut);
+        Assert.Empty(result.Rejected);
+        Assert.Equal(Customers - 20, result.Entries[0].Created);
+        Assert.Equal(await StateAsync(whole), await StateAsync(cut));
+        Assert.Equal(Customers, await CountedAsync(cut, "Sales.Customer"));
+        Assert.Equal(Invoices, await CountedAsync(cut, "Sales.Invoice"));
+    }
+
     [Theory]
     [InlineData("C013")]
     [InlineData("INV-7")]
@@ -310,7 +433,7 @@ public abstract class LoadContract : IDisposable
     [Fact]
     public async Task A_second_run_writes_nothing_and_lists_a_changed_row()
     {
-        await using var host = await HostAsync();
+        await using var host = await HostAsync(updates: false);
         WriteSample();
         await RunAsync(host);
         var first = await StateAsync(host);
@@ -318,7 +441,7 @@ public abstract class LoadContract : IDisposable
 
         var again = await RunAsync(host);
         Assert.Equal((0, Customers), (again.Entries[0].Created, again.Entries[0].Unchanged));
-        Assert.Empty(again.NotUpdatable);
+        Assert.DoesNotContain(again.Listed, static l => l.Code == "not-updatable");
 
         var clients = Clients();
         clients[3]["last"] = "Changed";
@@ -326,7 +449,7 @@ public abstract class LoadContract : IDisposable
         Write("clients", clients);
         var changed = await RunAsync(host);
 
-        Assert.Equal("oldshop:clients:4", Assert.Single(changed.NotUpdatable).LegacyId);
+        Assert.Equal("oldshop:clients:4", Assert.Single(changed.Listed, static l => l.Code == "not-updatable").LegacyId);
         Assert.Equal((1, 1, Customers - 1), (changed.Entries[0].Created, changed.Entries[0].Kept, changed.Entries[0].Unchanged));
         Assert.Equal(first.Count + 2, (await StateAsync(host)).Count);
         Assert.DoesNotContain(await StateAsync(host), static l => l.Contains("Changed", StringComparison.Ordinal));
@@ -385,6 +508,35 @@ public abstract class LoadContract : IDisposable
         }
 
         Assert.DoesNotContain("oldshop", string.Join(';', result.Rejected), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_row_that_the_writer_leaves_out_is_listed_writes_nothing_and_is_asked_again()
+    {
+        await using var host = await HostAsync();
+        Write("clients", Clients());
+        var bills = Bills(4);
+        foreach (var bill in bills.Take(2))
+        {
+            bill["net"] = 0;
+            bill["tax"] = "0";
+        }
+
+        Write("bills", bills);
+
+        var first = await RunAsync(host);
+        var second = await RunAsync(host);
+
+        foreach (var result in new[] { first, second })
+        {
+            Assert.Equal("oldshop:bills:1 Sales.Invoices.NothingToBill", Assert.Single(result.Listed.Select(static l => $"{l.LegacyId} {l.Code}")));
+            Assert.Equal("Sales.Invoices.Empty", Assert.Single(result.Rejected).Code);
+            Assert.Equal(1, result.Entries[1].LeftOut);
+        }
+
+        Assert.Equal((2, 2), (first.Entries[1].Created, second.Entries[1].Unchanged));
+        var rows = await RowsAsync(host);
+        Assert.Equal((2, Customers + 2), (rows["Invoices"], rows["eolent_load_map"]));
     }
 
     [Fact]
