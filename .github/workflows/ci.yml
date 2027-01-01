@@ -600,7 +600,7 @@ jobs:
     name: conformance (sample)
     runs-on: ubuntu-latest
     env:
-      HUB_REF: 2b49c29ab73c24aaa6d0a32246d544273e32e9e4
+      HUB_REF: 32dee9d1af088ccfce439187d479fd4f6e4252a1
       SAMPLE: samples/minimal/Eolent.Samples.Minimal
     services:
       postgres:
@@ -670,6 +670,7 @@ jobs:
           EOLENT_SAMPLE_TOKENS_FILE="$RUNNER_TEMP/tokens.env" \
           EOLENT_MAIL_SMTP_PORT=8025 \
           EOLENT_FILES_MAX_BYTES=65536 \
+          EOLENT_FILES_PUBLIC_MAX_SIDE=32 \
           Eolent__Import__MaxRows=20 \
           Eolent__Lines__MaxPerRecord=6 \
           EOLENT_GROUP_TOKENS_PORT=8091 \

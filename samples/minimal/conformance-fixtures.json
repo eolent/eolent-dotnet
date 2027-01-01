@@ -336,7 +336,8 @@
       "lines",
       "history",
       "warnings",
-      "bulk"
+      "bulk",
+      "publicImages"
     ],
     "culture": "cs"
   },
@@ -439,6 +440,14 @@
           "tokenEnv": "EOLENT_TOKEN_BK_AUDITOR"
         }
       }
+    }
+  },
+  "publicImages": {
+    "collectionPath": "/api/v1/notes",
+    "createBody": { "title": "conformance note with a picture" },
+    "maxSide": 32,
+    "principals": {
+      "noPublish": { "tokenEnv": "EOLENT_TOKEN_SD_PLAIN" }
     }
   }
 }

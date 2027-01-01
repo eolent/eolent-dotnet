@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Eolent.Audit.Api;
 using Eolent.Files.Api;
+using Eolent.Files.PublicImages;
 using Eolent.Identity.Api;
 using Eolent.Identity.Application;
 using Eolent.Jobs.Api;
@@ -52,7 +53,8 @@ builder.Services.AddEolent(modules =>
     modules.AddModule(new SettingsModule());
     modules.AddModule(new WebhooksModule());
     modules.AddModule(new MailModule());
-    modules.AddModule(new FilesModule(builder.Configuration));
+    // The encoder turns public pictures on (notes declare publicImages).
+    modules.AddModule(new FilesModule(builder.Configuration) { PublicImageEncoder = new SkiaPublicImageEncoder() });
     modules.AddModule(new WidgetsModule());
     modules.AddModule(new RegistersModule());
     modules.AddModule(new NotesModule());
@@ -179,6 +181,7 @@ await IncomingHooks.SeedSecretAsync(app.Services, app.Configuration);
 await InboundMailHooks.SeedSecretAsync(app.Services, app.Configuration);
 await MailConformance.SeedAsync(app.Services, app.Configuration);
 await Development.SeedFileLimitAsync(app.Services, app.Configuration);
+await Development.SeedPublicImageSideAsync(app.Services, app.Configuration);
 Development.WriteTokens(issuer, providerTokens);
 
 await app.RunAsync();

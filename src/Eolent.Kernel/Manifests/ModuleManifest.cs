@@ -165,6 +165,9 @@ public sealed record ManifestEntity
 
     public bool Import { get; init; }
 
+    /// <summary>A picture among the files of a record can be published at a public address (spec/files.md section 8, ADR 0053).</summary>
+    public bool PublicImages { get; init; }
+
     /// <summary>A person who may read a record sees its history (spec/history.md).</summary>
     public bool History { get; init; }
 

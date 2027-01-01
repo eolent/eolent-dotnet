@@ -376,6 +376,14 @@ public static class EndpointRequirementExtensions
         return builder.AddEndpointFilter(RequireAuthorizationRan);
     }
 
+    /// <summary>The operation needs <paramref name="permission"/> as well as the one of <see cref="RequirePermission"/>, which it is described with.</summary>
+    public static TBuilder AlsoRequirePermission<TBuilder>(this TBuilder builder, string permission)
+        where TBuilder : IEndpointConventionBuilder
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        return builder.WithMetadata(new AlsoRequiresPermissionAttribute(permission));
+    }
+
     /// <summary>The operation needs the boolean feature <paramref name="feature"/> to be on for the tenant (<c>x-eolent-feature</c>); tenant-scoped operations only.</summary>
     public static TBuilder RequireFeature<TBuilder>(this TBuilder builder, string feature)
         where TBuilder : IEndpointConventionBuilder

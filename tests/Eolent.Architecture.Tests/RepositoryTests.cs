@@ -8,11 +8,14 @@ namespace Eolent.Architecture.Tests;
 /// <summary>The rules applied to this repository. They pass today and fail the pull request that breaks them.</summary>
 public sealed class RepositoryTests
 {
-    private static readonly ArchitectureChecks Rules = new(ArchitectureOptions.Eolent);
+    // Eolent.Files.PublicImages is not a layer but an optional package of the Files module (hub ADR 0053) that implements an interface of its Contracts. The rules know no such project, so it is listed with the hosts.
+    private static readonly ArchitectureOptions Options = ArchitectureOptions.Eolent with { HostProjects = ["Eolent.Files.PublicImages"] };
+
+    private static readonly ArchitectureChecks Rules = new(Options);
 
     private static readonly string Root = ProjectGraph.FindRoot("Eolent.sln");
     private static readonly string RulesFolder = Path.Combine(Root, "build", "layer-rules");
-    private static readonly ProjectGraph Graph = ProjectGraph.Load(Root, ArchitectureOptions.Eolent);
+    private static readonly ProjectGraph Graph = ProjectGraph.Load(Root, Options);
 
     [Fact]
     public void The_project_graph_is_not_empty_so_no_rule_passes_vacuously()
@@ -79,6 +82,19 @@ public sealed class RepositoryTests
     public void The_optional_SQL_Server_package_and_its_licence_exceptions_stay_inside_it()
     {
         Assert.Empty(RepositoryRules.OptionalPackageScope(Graph));
+    }
+
+    [Fact]
+    public void SkiaSharp_stays_in_the_public_pictures_package()
+    {
+        // ADR 0005 and ADR 0053: an application without public pictures gets no SkiaSharp.
+        const string Package = "Eolent.Files.PublicImages";
+        var offenders = Graph.Sources.Where(static p => p.Name != Package && (p.ProjectReferences.Contains(Package) || p.Resolved.Any(static r => r.StartsWith("SkiaSharp", StringComparison.Ordinal))))
+            .Select(static p => p.Name).ToList();
+
+        Assert.Contains(Graph.Sources, static p => p.Name == Package && p.PackageReferences.Contains("SkiaSharp"));
+        Assert.Equal(["Eolent.Files.Contracts"], Graph.Sources.Single(static p => p.Name == Package).ProjectReferences);
+        Assert.True(offenders.Count == 0, "These projects get SkiaSharp: " + string.Join(", ", offenders));
     }
 
     [Fact]

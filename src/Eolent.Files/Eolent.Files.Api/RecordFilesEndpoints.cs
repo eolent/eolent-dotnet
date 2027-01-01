@@ -63,13 +63,14 @@ public sealed record FileResponse(
     DateTimeOffset CreatedAt,
     DateTimeOffset UpdatedAt,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? CreatedBy = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CreatedByName = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CreatedByName = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PublicUrl = null);
 
 /// <summary>The envelope of the list of files (spec/api-conventions.md section 5).</summary>
 public sealed record FileListResponse(IReadOnlyList<FileResponse> Items, string? NextCursor, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? TotalCount = null);
 
 /// <summary>The operations on the files of a record, for the module that owns the record.</summary>
-public static class RecordFilesEndpoints
+public static partial class RecordFilesEndpoints
 {
     // What a message around the file may add: its boundary, the headers of the part and its end.
     private const long MessageOverhead = 64 * 1024;
@@ -140,6 +141,7 @@ public static class RecordFilesEndpoints
             .EolentOperation(operations.Module, operations.OperationPrefix + "Delete", Tenancy.TenantScoped, operations.Entity, "Remove a file from the record.")
             .AddEndpointFilter((invocation, next) => FindOwner(invocation, next, change: true))
             .Produces(StatusCodes.Status204NoContent);
+        MapPublicImages(endpoints, operations, files, FindOwner);
         return endpoints;
     }
 
@@ -174,7 +176,8 @@ public static class RecordFilesEndpoints
         var rows = await files.ListAsync(owner, new FilePage(by, sort.Descending, request.Limit + 1, after), context.RequestAborted).ConfigureAwait(false);
         var page = rows.Take(request.Limit).ToList();
         var next = rows.Count > request.Limit ? codec.Encode(purpose, request, [ValueOf(by, page[^1]), page[^1].Id.ToString("D")]) : null;
-        return Results.Json(new FileListResponse([.. page.Select(Show)], next, total));
+        var addresses = await AddressesAsync(context, [.. page.Select(static f => f.Id)]).ConfigureAwait(false);
+        return Results.Json(new FileListResponse([.. page.Select(f => Show(f) with { PublicUrl = addresses?.GetValueOrDefault(f.Id) })], next, total));
     }
 
     private static string ValueOf(FileSort sort, RecordFile file) => sort switch
