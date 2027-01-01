@@ -1,13 +1,16 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel.DataAnnotations;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Schema;
 using Eolent.Kernel.Idempotency;
 using Eolent.Kernel.Manifests;
 using Eolent.Kernel.Modules;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Metadata;
@@ -61,9 +64,20 @@ public static class OpenApiDocument
             }
 
             OmitOptionalFromRequired(context, schema);
+            DescribePattern(context, schema);
             return type == typeof(Eolent.Kernel.Monetary.Currency) ? new JsonObject { ["type"] = "string", ["pattern"] = "^[A-Z]{3}$", ["description"] = "An ISO 4217 currency code." } : schema;
         },
     };
+
+    // The pattern that a property of a record declares with [RegularExpression], such as the digits of a 64-bit number that is a string (spec/api-conventions.md section 4).
+    private static void DescribePattern(JsonSchemaExporterContext context, JsonNode schema)
+    {
+        if (schema is JsonObject node
+            && context.PropertyInfo?.AttributeProvider?.GetCustomAttributes(typeof(RegularExpressionAttribute), true) is [RegularExpressionAttribute declared, ..])
+        {
+            node["pattern"] = declared.Pattern;
+        }
+    }
 
     // A property that is left out of the answer when it is null (JsonIgnore WhenWritingNull or WhenWritingDefault) is not always written, so the description does not list it as required
     // (spec/api-conventions.md section 4); its type keeps null, because the same property may be written as null by another implementation.
@@ -176,7 +190,8 @@ public static class OpenApiDocument
     // The schema of a body type. The type itself is never null (a body that is JSON null is not one), so the root is not made nullable; properties follow the nullable annotations of the type.
     internal static JsonNode SchemaOf(Type type)
     {
-        var schema = JsonSchemaExporter.GetJsonSchemaAsNode(SchemaOptions, type, ExporterOptions);
+        var exported = JsonSchemaExporter.GetJsonSchemaAsNode(SchemaOptions, type, ExporterOptions);
+        var schema = Inline(exported, exported, [string.Empty])!;
         if (schema is JsonObject { } root && root["type"] is JsonArray { Count: > 0 } kinds)
         {
             var remaining = kinds.Select(static k => k?.GetValue<string>()).Where(static k => k != "null").ToList();
@@ -184,6 +199,44 @@ public static class OpenApiDocument
         }
 
         return schema;
+    }
+
+    // The exporter writes a type that occurs twice as a reference to its first place, relative to this schema. In the document such a reference would point at the document's root, so the referred schema is
+    // written out in its place. A type that contains itself keeps the reference: it has no finite form here.
+    private static JsonNode? Inline(JsonNode? node, JsonNode root, HashSet<string> open)
+    {
+        switch (node)
+        {
+            case JsonObject value when value["$ref"] is JsonValue reference && reference.GetValue<string>() is ['#', .. var pointer] && !open.Contains(pointer) && Find(root, pointer) is { } target:
+                open.Add(pointer);
+                var written = Inline(target, root, open);
+                open.Remove(pointer);
+                return written;
+            case JsonObject value:
+                return new JsonObject(value.Select(p => KeyValuePair.Create(p.Key, Inline(p.Value, root, open))));
+            case JsonArray values:
+                return new JsonArray([.. values.Select(v => Inline(v, root, open))]);
+            default:
+                return node?.DeepClone();
+        }
+    }
+
+    // What a JSON Pointer (RFC 6901) names in the schema.
+    private static JsonNode? Find(JsonNode root, string pointer)
+    {
+        JsonNode? node = root;
+        foreach (var part in pointer.Split('/', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var name = part.Replace("~1", "/", StringComparison.Ordinal).Replace("~0", "~", StringComparison.Ordinal);
+            node = node switch
+            {
+                JsonObject value => value[name],
+                JsonArray values when int.TryParse(name, System.Globalization.CultureInfo.InvariantCulture, out var index) && index < values.Count => values[index],
+                _ => null,
+            };
+        }
+
+        return node;
     }
 
     /// <summary>The content of a request body by content type: the schema of the type for each. A body of <c>application/merge-patch+json</c> (RFC 7396), and every body of a PATCH operation, has no required property, whatever the C# type of the body says: a PATCH reads any content type it accepts as a merge patch, so a partial body is valid in each. Another content type of another method keeps the required properties.</summary>
@@ -269,6 +322,11 @@ public static class OpenApiDocument
         }
 
         var list = metadata.GetMetadata<EolentListAttribute>()?.Spec;
+        if (metadata.GetMetadata<EolentImportedAttribute>() is not null)
+        {
+            description["x-eolent-imported"] = true;
+        }
+
         if (list is not null)
         {
             AddListParameters(parameters, description, list);
@@ -512,7 +570,18 @@ public sealed record DeclaredOperation(string Module, string OperationId, string
 public static class OpenApiChecks
 {
     /// <summary>
-    /// The problems of the endpoints themselves: an endpoint under <c>/api/v1/</c> that is not declared with <c>EolentOperation</c> would be missing from the description, and an operation
+    /// An endpoint that the application itself mapped and opened to anyone (<c>AllowAnonymous()</c>), such as its login: its handler is a delegate of an assembly that holds no module and is not this one (the kernel's helpers that map for a module count as the module's). It is no operation of a module, so no manifest
+    /// lists it and the description leaves it out. An endpoint that cannot be told apart (no handler method) counts as a module's.
+    /// </summary>
+    private static bool IsPublicEndpointOfTheHost(RouteEndpoint endpoint)
+        // A minimal API handler is in the metadata; a plain RequestDelegate is the endpoint's own delegate.
+        => endpoint.Metadata.GetMetadata<IAllowAnonymous>() is not null
+            && (endpoint.Metadata.GetMetadata<MethodInfo>() ?? endpoint.RequestDelegate?.Method)?.DeclaringType?.Assembly is { } assembly
+            && assembly != typeof(OpenApiChecks).Assembly
+            && !assembly.GetTypes().Any(static type => !type.IsAbstract && typeof(IEolentModule).IsAssignableFrom(type));
+
+    /// <summary>
+    /// The problems of the endpoints themselves: an endpoint of a module under <c>/api/v1/</c> that is not declared with <c>EolentOperation</c> would be missing from the description (one that the host mapped with <c>AllowAnonymous()</c>, such as a login, is left out of it), and an operation
     /// mapped for more than one method would be described as one, so both are refused; then the problems of the declared operations.
     /// </summary>
     public static IReadOnlyList<string> Check(IEnumerable<EndpointDataSource> sources, IModuleCatalog catalog)
@@ -523,9 +592,9 @@ public static class OpenApiChecks
         {
             var path = endpoint.RoutePattern.RawText ?? string.Empty;
             var declared = endpoint.Metadata.GetMetadata<EolentOperationAttribute>();
-            if (declared is null && path.StartsWith("/api/v1/", StringComparison.Ordinal))
+            if (declared is null && path.StartsWith("/api/v1/", StringComparison.Ordinal) && !IsPublicEndpointOfTheHost(endpoint))
             {
-                problems.Add($"the endpoint \"{path}\" is under /api/v1/ but is not declared with EolentOperation, so it would be missing from the description and the manifest");
+                problems.Add($"the endpoint \"{path}\" is under /api/v1/ but is not declared with EolentOperation, so it would be missing from the description and the manifest (an endpoint of the application itself that anyone may call, such as a login, says AllowAnonymous())");
             }
 
             var methods = endpoint.Metadata.GetMetadata<IHttpMethodMetadata>()?.HttpMethods;

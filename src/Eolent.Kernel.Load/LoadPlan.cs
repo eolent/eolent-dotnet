@@ -2,8 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json.Serialization.Metadata;
+using Eolent.Kernel.Data;
 using Eolent.Kernel.Manifests;
 using Eolent.Kernel.Modules;
+using Microsoft.EntityFrameworkCore.Metadata;
 
 namespace Eolent.Kernel.Load;
 
@@ -16,23 +18,22 @@ internal sealed class LoadPlan
 
     public required TimeZoneInfo TimeZone { get; init; }
 
+    public IReadOnlyList<PlanSeries> Series { get; init; } = [];
+
+    public IReadOnlyList<PlanHistory> History { get; init; } = [];
+
+    public IReadOnlyList<PlanFiles> Files { get; init; } = [];
+
     public static bool IsSecretName(string name)
     {
         var plain = name.Replace("_", string.Empty, StringComparison.Ordinal).Replace("-", string.Empty, StringComparison.Ordinal);
         return SecretEndings.Any(e => plain.EndsWith(e, StringComparison.OrdinalIgnoreCase));
     }
 
-    public static LoadPlan Build(LoadMapping mapping, IReadOnlyList<LoadWriter> writers, IReadOnlyList<LoadTransform> transforms, IModuleCatalog catalog)
+    public static LoadPlan Build(
+        LoadMapping mapping, IReadOnlyList<LoadWriter> writers, IReadOnlyList<LoadTransform> transforms, IModuleCatalog catalog, IReadOnlyModel? model = null, IReadOnlyList<LoadSeriesKey>? seriesKeys = null)
     {
         var problems = new List<string>();
-        foreach (var (part, value) in new[] { ("users", mapping.Users), ("files", mapping.Files), ("history", mapping.History), ("series", mapping.Series), ("merge", mapping.Merge), ("checks", mapping.Checks) })
-        {
-            if (value is not null)
-            {
-                problems.Add($"\"{part}\" is not built in this version of the load library");
-            }
-        }
-
         if (!TimeZoneInfo.TryFindSystemTimeZoneById(mapping.TimeZone, out var zone))
         {
             problems.Add($"the time zone \"{mapping.TimeZone}\" is not known");
@@ -66,9 +67,9 @@ internal sealed class LoadPlan
                 problems.Add($"{where}: \"{mapping.Source}:{entry.Name}:\" is longer than {LegacyIds.MaxPrefixLength} characters; give the entry a shorter alias");
             }
 
-            if (entry.Later.Count > 0)
+            if (entry.Later.Count > 0 && !writer.CanUpdate)
             {
-                problems.Add($"{where}: \"later\" is not built in this version of the load library");
+                problems.Add($"{where}: \"later\" fills fields after the record is written, so the writer needs an update");
             }
 
             entries.Add(new PlanEntry(entry, writer, ManifestNaming.PascalModule(writer.Module) + "." + writer.Entity));
@@ -82,7 +83,66 @@ internal sealed class LoadPlan
         foreach (var entry in entries)
         {
             entry.Resolve(mapping, entries, transforms, problems);
+            if (model is not null)
+            {
+                entry.Check(model, problems);
+            }
         }
+
+        foreach (var check in mapping.Checks)
+        {
+            var where = $"check \"{check.Id}\"";
+            var matched = entries.Where(e => e.Entity == check.Target.Entity && e.Mapping.From == check.Table).ToList();
+            if (matched.Count == 0)
+            {
+                problems.Add($"{where}: no entry writes {check.Target.Entity} from {check.Table}");
+                continue;
+            }
+
+            foreach (var property in new[] { check.Target.Field, check.Target.By }.OfType<string>())
+            {
+                if (matched[0].Writer.RecordType.GetProperty(PlanSeries.PropertyName(property)) is null)
+                {
+                    problems.Add($"{where}: {matched[0].Writer.RecordType.Name} has no property for \"{property}\"");
+                }
+            }
+
+            if ((check.By is null) != (check.Target.By is null))
+            {
+                problems.Add($"{where}: the groups are named on both sides, with \"by\" and \"target.by\", or on neither");
+            }
+
+            if (mapping.Checks.Count(c => c.Id == check.Id) > 1)
+            {
+                problems.Add($"{where}: two checks have this name");
+            }
+        }
+
+        foreach (var merge in mapping.Merge)
+        {
+            var where = $"merge of {merge.Entity}";
+            var matched = entries.Where(e => e.Entity == merge.Entity).ToList();
+            if (matched.Count == 0)
+            {
+                problems.Add($"{where}: no entry writes it");
+            }
+            else
+            {
+                foreach (var by in merge.By.Where(b => !matched.Any(e => e.Fields.Any(f => f.Name == b.Field))))
+                {
+                    problems.Add($"{where}: no entry maps \"{by.Field}\"");
+                }
+            }
+
+            if (mapping.Merge.Count(m => m.Entity == merge.Entity) > 1)
+            {
+                problems.Add($"{where}: it has two rules");
+            }
+        }
+
+        var series = PlanSeries.Read(mapping, entries, seriesKeys ?? [], problems);
+        var files = PlanFiles.Build(mapping, mapping.Files, entries, problems);
+        var history = PlanHistory.Build(mapping, mapping.History, entries, [.. entries.Select(e => catalog.Find(e.Writer.Module)).Distinct()], problems);
 
         var ordered = new List<PlanEntry>();
         if (problems.Count == 0)
@@ -103,7 +163,7 @@ internal sealed class LoadPlan
             }
         }
 
-        return problems.Count > 0 ? throw new LoadRefusedException(problems) : new LoadPlan { Entries = ordered, TimeZone = zone! };
+        return problems.Count > 0 ? throw new LoadRefusedException(problems) : new LoadPlan { Entries = ordered, TimeZone = zone!, Series = series, History = history, Files = files };
     }
 }
 
@@ -126,6 +186,35 @@ internal sealed class PlanEntry(MappingEntry mapping, LoadWriter writer, string 
     public List<string> Empty { get; } = [];
 
     public HashSet<PlanEntry> DependsOn { get; } = [];
+
+    // What the application's data model says about the entry: the class of the records, and the places of a field that is rounded.
+    public void Check(IReadOnlyModel model, List<string> problems)
+    {
+        var where = $"{Entity} from {Mapping.Name}";
+        var type = model.FindEntityType(Writer.RecordType);
+        if (type?.FindPrimaryKey() is not { Properties: [var key] } || key.ClrType != typeof(Guid))
+        {
+            problems.Add($"{where}: the data model has no entity {Writer.RecordType.Name} with a Guid key");
+            return;
+        }
+
+        for (var i = 0; i < Fields.Count; i++)
+        {
+            if (Fields[i].Rule.Round != true)
+            {
+                continue;
+            }
+
+            if (type.FindProperty(PlanSeries.PropertyName(Fields[i].Name)) is { } column && EolentDbContext.ScaleOf(column) is { } scale)
+            {
+                Fields[i] = Fields[i] with { Scale = scale };
+            }
+            else
+            {
+                problems.Add($"{where}: field \"{Fields[i].Name}\": \"round\" needs a column of {Writer.RecordType.Name} with that name and a fixed number of decimal places");
+            }
+        }
+    }
 
     public void Resolve(LoadMapping source, IReadOnlyList<PlanEntry> entries, IReadOnlyList<LoadTransform> transforms, List<string> problems)
     {
@@ -209,12 +298,28 @@ internal sealed class PlanEntry(MappingEntry mapping, LoadWriter writer, string 
                 problems.Add($"{field} has a type that a column cannot fill");
             }
 
-            foreach (var (unbuilt, used) in new[] { ("default", rule.Default is not null), ("round", rule.Round == true), ("user", rule.User is not null) })
+            var type = Nullable.GetUnderlyingType(property.PropertyType) ?? property.PropertyType;
+            if (rule.User is not null)
             {
-                if (used)
+                if (source.Users is null)
                 {
-                    problems.Add($"{field}: \"{unbuilt}\" is not built in this version of the load library");
+                    problems.Add($"{field}: \"user\" needs the \"users\" part of the mapping");
                 }
+
+                if (type != typeof(Guid))
+                {
+                    problems.Add($"{field}: \"user\" fills a field that holds an id");
+                }
+            }
+
+            if (rule.Default is not null && (rule.Ref is not null || rule.User is not null))
+            {
+                problems.Add($"{field}: a reference or a user has no \"default\"");
+            }
+
+            if (rule.Round == true && type != typeof(decimal) && type != typeof(double) && type != typeof(float))
+            {
+                problems.Add($"{field}: \"round\" is for a decimal field");
             }
 
             LoadTransform? transform = null;
@@ -224,7 +329,7 @@ internal sealed class PlanEntry(MappingEntry mapping, LoadWriter writer, string 
             }
 
             PlanEntry? target = null;
-            IReadOnlyList<string> of = rule.Sum ?? rule.Join ?? rule.First ?? (rule.Ref is not null ? rule.Columns : null) ?? (rule.Column is { } one ? [one] : []);
+            IReadOnlyList<string> of = rule.Sum ?? rule.Join ?? rule.First ?? (rule.Ref is not null ? rule.Columns : null) ?? (rule.Column is { } one ? [one] : rule.User is { } user ? [user] : []);
             foreach (var column in of)
             {
                 Column(column);
@@ -242,7 +347,11 @@ internal sealed class PlanEntry(MappingEntry mapping, LoadWriter writer, string 
                 else
                 {
                     target = found;
-                    DependsOn.Add(found);
+                    if (!Mapping.Later.Contains(name, StringComparer.Ordinal))
+                    {
+                        DependsOn.Add(found);
+                    }
+
                     if (found.Mapping.Key.Count != of.Count)
                     {
                         problems.Add($"{field}: the key of {referenced} from {found.Mapping.Name} has {found.Mapping.Key.Count} columns, the reference {of.Count}");
@@ -265,6 +374,15 @@ internal sealed class PlanEntry(MappingEntry mapping, LoadWriter writer, string 
             }
         }
 
+        foreach (var name in Mapping.Later)
+        {
+            var field = Fields.FirstOrDefault(f => f.Name == name);
+            if (field is null || !(field.Property.IsSetNullable || (field.Property.AssociatedParameter?.IsNullable ?? false)))
+            {
+                problems.Add($"{where}: \"later\" names \"{name}\", which must be a field that a rule fills and that the record can be stored without");
+            }
+        }
+
         Read = new LoadRead
         {
             From = Mapping.From,
@@ -277,4 +395,8 @@ internal sealed class PlanEntry(MappingEntry mapping, LoadWriter writer, string 
     }
 }
 
-internal sealed record PlanField(string Name, JsonPropertyInfo Property, MappingRule Rule, IReadOnlyList<string> Columns, LoadTransform? Transform, PlanEntry? Target);
+internal sealed record PlanField(string Name, JsonPropertyInfo Property, MappingRule Rule, IReadOnlyList<string> Columns, LoadTransform? Transform, PlanEntry? Target)
+{
+    // The decimal places the value is rounded to; null when it is not.
+    public int? Scale { get; init; }
+}

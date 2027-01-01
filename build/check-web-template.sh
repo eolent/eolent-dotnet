@@ -4,9 +4,10 @@
 # The kit (@eolent/*) is not on npm yet (GL3), so the packages are the tarballs that `pnpm check:packages` of eolent-react writes (artifacts/*.tgz).
 # With --browser it goes on (GL1d): the application runs against a PostgreSQL and the reference identity provider, and a browser (Playwright) signs in, creates a record and checks a read-only user (build/web-browser).
 # With CHECK_AUTH=own the application is generated with `eolent new --auth own --web`: a host with its own tokens and a web project that signs in with a password form (no identity screens; no --browser).
-# Usage: [CHECK_AUTH=own] build/check-web-template.sh <folder with the kit tarballs> [--browser]   (run from the repository root, after `dotnet build Eolent.sln -c Release`; needs node 22 or later, npm and network for the other npm packages;
+# Usage: [CHECK_AUTH=own] build/check-web-template.sh <folder with the kit tarballs> [--browser]   (run from the repository root; it builds Release first; needs node 22 or later, npm and network for the other npm packages;
 #        --browser also needs Docker and a reference identity provider that is up and bootstrapped: deploy/reference-idp/up.sh, bootstrap.sh)
 set -euo pipefail
+"$(dirname "$0")/build-release.sh"
 
 root="$(pwd)"
 tarballs="$(cd "${1:?usage: build/check-web-template.sh <folder with the kit tarballs> [--browser]}" && pwd)"
@@ -21,10 +22,10 @@ auth="${CHECK_AUTH:-oidc}"
 export EOLENT_WEB_PACKAGE="${EOLENT_WEB_PACKAGE:-$(ls "$tarballs"/eolent-web-*.tgz 2>/dev/null | head -n 1)}"
 [ -n "$EOLENT_WEB_PACKAGE" ] || { echo "No eolent-web-*.tgz in $tarballs: pack eolent-react with pnpm check:packages (it writes @eolent/web too)."; exit 1; }
 work="$(mktemp -d)"
-uninstall() { dotnet new uninstall "$root/templates/eolent-app" >/dev/null 2>&1 || true; dotnet new uninstall "$root/templates/eolent-module" >/dev/null 2>&1 || true; }
+# The template engine keeps what `dotnet new install` adds under the CLI home: a home of its own leaves the templates installed on this machine alone, and goes away with $work.
+export DOTNET_CLI_HOME="$work/home" DOTNET_GENERATE_ASPNET_CERTIFICATE=false
 # A process that is still shutting down can write into the folder while it is removed ("Directory not empty"): that must not fail a check whose steps all passed.
-trap 'rm -rf "$work" || { sleep 2; rm -rf "$work" || true; }; uninstall' EXIT
-uninstall
+trap 'rm -rf "$work" || { sleep 2; rm -rf "$work" || true; }' EXIT
 feed="$work/feed"; mkdir -p "$feed"
 export NUGET_PACKAGES="$work/packages"
 
@@ -152,6 +153,12 @@ expected=40; [[ "$auth" == own ]] && expected=45
 grep -rq "<RecordSection<" src/modules --include='*.tsx' && expected=$((expected + 6))
 # a kit whose generated screens handle a soft delete (Undo, the Deleted view, Restore and Purge, the notice of a deleted record) writes twelve more, for the entities that `entity add --delete` now writes with a delete that keeps the row
 grep -rq "useSoftDeleteAccess" src/modules --include='*.tsx' && expected=$((expected + 12))
+# a kit whose generated list has a search box (a definition that says "search") writes one more for each entity: what is typed goes to the list as q
+expected=$((expected + $( (grep -rl "searches the list for what is typed" src/modules --include='*.test.tsx' || true) | wc -l )))
+# a kit that writes _Import from Excel_ writes three more for each entity with a create: Priority, Ticket, Comment and Entry
+imports=$(find src/modules -name '*.import.tsx' | wc -l)
+[[ $imports -eq 0 || $imports -eq 4 ]] || { echo "Screens to import are written for $imports entities instead of the four with a create."; exit 1; }
+expected=$((expected + 3 * imports))
 sed $'s/\x1b\\[[0-9;]*m//g' "$work/web-test.txt" | grep -qE "Tests +$expected passed" || { echo "Expected $expected passing tests (the five tests of the modules of the application, among them the platform screens, and the generated tests of six entities: the Priority lookup; two with every operation, the second with the two tests of the remove action; one without a create, one without an update, one with only a read and a remove; and the three tests of the section of the comments on the ticket's page and the two each of a reference's name in the tickets' and the comments' lists (a link, or the id for a person who cannot read the referred entity), which @eolent/web writes from definitions of version 2)."; exit 1; }
 npm run build 2>&1 | tail -4
 echo "The web project works."

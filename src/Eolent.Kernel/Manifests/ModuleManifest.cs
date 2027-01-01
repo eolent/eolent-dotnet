@@ -15,6 +15,9 @@ public enum Tenancy
 {
     TenantScoped,
     None,
+
+    /// <summary>Entities only (hub ADR 0017): every row belongs to the module's bound tenant, and the table has no tenant column.</summary>
+    BoundTenant,
 }
 
 /// <summary>Who can hold a permission.</summary>

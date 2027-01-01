@@ -42,7 +42,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
         eolent module add <Name> --entity <Entity> [--plural <Plural>] [--field name:type[:required|:<length>|:precision=P,S|:ref=Entity|:values=A|B|C[:default=A]|:group=Title]]... [--lookup [--row Code[=Name]]...] [--no-create] [--no-update] [--prefix <Prefix>] [--external true|false] [--host <Host.csproj>] [--ui] [--import|--no-import]
             Creates a module from the eolent-module template and wires it into the host (reference, using, registration, endpoints). --field gives its first entity its fields, as for `entity add` (default: one required text field, name);
             --external true is a module with the application's own prefix, outside the Eolent. namespace (the default outside the eolent-dotnet repository). --ui also writes the screens of its first entity in the web project. --no-create / --no-update make its first entity without the native create or update, as for `entity add` (a mirror that a sync writes).
-        eolent entity add <Entity> --module <Module> [--plural <Plural>] [--field name:type[:required|:<length>|:precision=P,S|:ref=Entity|:values=A|B|C[:default=A]|:group=Title]]... [--lookup [--row Code[=Name]]...] [--prefix <Prefix>] [--ui] [--web <folder>] [--delete [--hard-delete] [--delete-permission <Name>]] [--no-create] [--no-update] [--key <field> [--key-within <parent field>]] [--server <field>]... [--attachments] [--owned person|department] [--import|--no-import] [--lines-of <Record> [--total name=a*b]]
+        eolent entity add <Entity> --module <Module> [--plural <Plural>] [--field name:type[:required|:<length>|:precision=P,S|:ref=Entity|:values=A|B|C[:default=A]|:group=Title]]... [--lookup [--row Code[=Name]]...] [--prefix <Prefix>] [--ui] [--web <folder>] [--delete [--hard-delete] [--delete-permission <Name>]] [--no-create] [--no-update] [--key <field> [--key-within <parent field>]] [--server <field>]... [--sortable <field>]... [--filterable <field>]... [--attachments] [--owned person|department] [--import|--no-import] [--lines-of <Record> [--total name=a*b]]
             Adds an entity to an existing module: its files in all layers, its registration and endpoint mapping, its permissions and the manifest. Fields: string, text (long text, up to 40000 characters, default 20000), int, long, decimal, bool, date, datetime, guid, secret (a value that is written and never read back: its name ends in Password, Secret, Token, ApiKey or PrivateKey, required is its only option, and --ui is refused)
             (default: name:string:required). group=Title puts a field into a section of that title on the form and the record page (group=Billing address, quoted in a shell; fields of one title are one group, the rest come first). A row is named in lookups by the first required string field, else the first optional one, else the --key when it is a number, else a short id (the last 8 hex digits of its id). Does not create a migration.
             values=A|B|C gives a string field a fixed list of codes the code relies on (a status: values=Open|InProgress|Closed, quoted in a shell), default=A the value a new row takes; a list a tenant manages is a lookup: --lookup makes an entity with the fields name, code and sortOrder, a list that sorts by sortOrder and starting rows (--row Low --row 'Urgent=Very urgent', sortOrder 10, 20, ...) that the module adds to every tenant, and a ref= to it is a select of all its rows.
@@ -80,10 +80,22 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
             Adds a background job to a module (spec/jobs.md): its class in the Application layer (<Name> without dots + Job, implementing IJob), its registration and its manifest entry, with the run permission
             <Module>.Jobs.Run (<Module>.HostJobs.Run for a host job) that lets a person start it, unless --no-run-permission. <Name> is PascalCase segments, the module prefix added (Cnb.Load gives <Module>.Cnb.Load).
             Without --cron the job runs only when started. Calendars: workingDays, workingDays:CZ, workingDays:US or one the application registers. The host needs the jobs module (the command says so).
-        eolent db import --module <Name> [--provider postgresql|sqlserver] [--schema <schema>] [--connection <ENV_VARIABLE>] [--tables a,b,c] [--describe <names.json>] [--driver <Host.dll>]
-            Reads an existing database, without changing it, and writes the report import/<Name>.import.json (a person edits it; a repeat keeps the answers), import/<Name>.import.md and the adoption and rollback
-            scripts, which a person reviews and runs. It does not generate a module yet. The connection string is read from the environment variable --connection names (EOLENT_DB_CONNECTION), or asked for without
-            echo; it is never an argument. --dry-run writes nothing and lists the files. SQL Server uses the driver of the built application (one that references Eolent.Kernel.Data.SqlServer).
+        eolent db import --module <Name> [--provider postgresql|sqlserver] [--schema <schema>] [--connection <ENV_VARIABLE>] [--tables a,b,c] [--describe <names.json>] [--driver <Host.dll>] [--for-load]
+            Reads an existing database, without changing it, says what changed since the last time (import/<Name>.changes.md) and writes the report import/<Name>.import.json (a person edits it; a repeat keeps the answers), import/<Name>.import.md and the adoption and rollback
+            scripts, which a person reviews and runs. The connection string is read from the environment variable --connection names (EOLENT_DB_CONNECTION), or asked for without
+            echo; it is never an argument. --for-load reads for a load into an application of its own (`eolent load add`): no adoption or rollback script, and no question that only an adoption needs. --dry-run writes nothing and lists the files. SQL Server uses the driver of the built application (one that references Eolent.Kernel.Data.SqlServer).
+        eolent load add [--source <name>] [--describe <names.json>]
+            Makes the load project of the application (src/<App>.Load) and load/mapping.json with its checks from import/*.import.json (`eolent db import`), or from the description file alone, lists every gap in load/gaps.md
+            and makes the load key (load/load-key.env, never committed). It never overwrites a file that exists.
+        eolent load plan|duplicates|run|check|close [--mapping <file>] [--tenant <id>] [--folder <folder>]; run: [--overwrite <Module.Entity>]... [--delete-gone] [--confirm-changes] [--reopen] [--history-retention-days <n>]; close: [--confirm]
+            Runs the load project (spec/load.md, docs/load.md). APP_CONNECTION, EOLENT_LOAD_SOURCE and, for run, EOLENT_LOAD_KEY come from the environment. Nothing can be asked here: what needs a yes needs its option.
+        eolent db import --module <Name> --generate [--prefix <Prefix>] [--external] [--host <Host.csproj>] [--ui] [--web <folder>]
+            Generates, from the answered report alone, the module over the tables: entities with their lists, lookups and screen definitions, read-only unless the report switches writing on. Nothing is
+            generated while the report has open questions. A second run writes what is new or changed and records it in import/<Name>.generated.json; a file that a person changed is never overwritten: it is named, with
+            the difference in import/<Name>.patch. --ui also writes the screens of the new entities into the web project (web/, or --web <folder>).
+        eolent db adopt --module <Name> [--rollback | --window] [--apply [--database <name>]] [--connection <ENV_VARIABLE>] [--driver <Host.dll>]
+            Shows the adoption script of the module (or the rollback, or SQL Server's blocking steps) with the server and the database it would run on; --apply runs it, after the name of the database is typed
+            (--database <name> where there is no terminal). It refuses a database that changed since the import, and records what it ran in import/<Name>.applied.json.
         eolent migrations add <Name> [--provider postgresql|sqlserver] [--host <Host.csproj>]
         eolent migrations apply [--host <Host.csproj>]
             Creates or applies an EF migration in the host project (needs: dotnet tool install --global dotnet-ef).
@@ -144,6 +156,11 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
             return await DeployAsync(positional, args, json, dryRun, workingDirectory).ConfigureAwait(false);
         }
 
+        if (words.Count > 1 && words[0] == "load" && words[1] is "plan" or "duplicates" or "run" or "check" or "close")
+        {
+            return await LoadForwardAsync(words, workingDirectory).ConfigureAwait(false);
+        }
+
         var session = new Session(runner, workingDirectory, dryRun);
         var key = string.Join(' ', positional.Take(positional[0] == "new" ? 1 : 2));
         string? usage = key switch
@@ -159,7 +176,9 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
             "action add" => await ActionAddAsync(session, args).ConfigureAwait(false),
             "web add" => await WebAddAsync(session, args).ConfigureAwait(false),
             "web sync" => await WebSyncAsync(session, args).ConfigureAwait(false),
+            "load add" => Check(args, ["source", "describe"], 2) ?? await LoadAdd.RunAsync(session, args).ConfigureAwait(false),
             "db import" => await DbImportAsync(session, args).ConfigureAwait(false),
+            "db adopt" => await DbAdoptAsync(session, args).ConfigureAwait(false),
             "migrations add" => await MigrationsAddAsync(session, args).ConfigureAwait(false),
             "migrations apply" => await MigrationsApplyAsync(session, args).ConfigureAwait(false),
             _ => "unknown command \"" + string.Join(' ', positional) + "\"",
@@ -408,7 +427,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
             session.Next.Add("eolent web sync");
             if (auth == "own")
             {
-                session.Next.Add("write the login (POST /api/v1/login) and the access endpoint (app.MapEolentAccess) of your host; COMPOSE_PROFILES=web in deploy/.env serves the web project");
+                AddOwnSignInNext(session, Path.Combine(folder, "src", name + ".Host", "Program.cs"));
             }
         }
 
@@ -449,7 +468,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
 
     private static async Task<string?> ModuleAddAsync(Session session, Args args)
     {
-        var problem = Check(args, ["entity", "plural", "field", "prefix", "external", "host", "ui", "web", "lookup", "row", "no-create", "no-update", "key", "key-within", "server", "import", "no-import"], 3);
+        var problem = Check(args, ["entity", "plural", "field", "prefix", "external", "host", "ui", "web", "lookup", "row", "no-create", "no-update", "key", "key-within", "server", "sortable", "filterable", "import", "no-import"], 3);
         if (problem is not null)
         {
             return problem;
@@ -462,7 +481,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
             return "give a module name and --entity, both starting with a capital letter (letters and digits only)";
         }
 
-        var plural = args.Get("plural") ?? entity + "s";
+        var plural = args.Get("plural") ?? Db.Naming.Plural(entity);
         if (!PascalName().IsMatch(plural))
         {
             return "--plural starts with a capital letter (letters and digits only)";
@@ -499,6 +518,12 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
             return fieldProblem;
         }
 
+        (fields, fieldProblem) = EntityDefinition.MarkQueried(fields, args.GetAll("sortable"), args.GetAll("filterable"));
+        if (fieldProblem is not null)
+        {
+            return fieldProblem;
+        }
+
         var (key, keyWithin, keyProblem) = EntityDefinition.CheckKey(fields, args.Get("key"), args.Get("key-within"), lookup);
         if (keyProblem is not null)
         {
@@ -510,7 +535,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
             return serverProblem;
         }
 
-        if (args.GetAll("server").Count > 0 || key is not null)
+        if (args.GetAll("server").Count > 0 || args.GetAll("sortable").Count > 0 || args.GetAll("filterable").Count > 0 || key is not null)
         {
             // These shape the generated entity, as --field does: they count as given.
             givenFields = [.. givenFields, "server-or-key"];
@@ -593,6 +618,20 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
         var projectFolder = Path.Combine(root, "src", prefix + "." + module);
         first = first with { Existing = ApiRoute.Of(Path.Combine(projectFolder, prefix + "." + module + ".Api"), entity, plural) };
         var created = !Directory.Exists(projectFolder);
+        if (created)
+        {
+            var (pathProblem, restored) = await PathProblemAsync(session, args, root, projectFolder, first.Route.Segment).ConfigureAwait(false);
+            if (!restored)
+            {
+                return null;
+            }
+
+            if (pathProblem is not null)
+            {
+                return pathProblem;
+            }
+        }
+
         ImportShape? shape = null;
         // A module that exists is given no entity here unless fields are given: there is then nothing new to import.
         if (created || givenFields.Count > 0 || args.Flag("import"))
@@ -734,6 +773,11 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
             session.Fail($"{program} does not exist; wire the module by hand.");
         }
 
+        if (!session.Failed && HostWiring.NeedsAccessEndpoint(program))
+        {
+            AddAccessEndpoint(session, root, program, projectFolder, prefix, module);
+        }
+
         if (web is not null && !session.Failed)
         {
             // The module's first entity has the fields given, or one required text field, Name (the template's placeholder entity).
@@ -777,6 +821,35 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
         }
     }
 
+    /// <summary>
+    /// A host that issues its own tokens has no identity module, which would serve <c>GET /api/v1/me/access</c>: without it the web project cannot sign anyone in. The first module of such a host maps it, and lists it in its manifest and its manifest test.
+    /// </summary>
+    private static void AddAccessEndpoint(Session session, string root, string program, string projectFolder, string prefix, string module)
+    {
+        var key = module.ToLowerInvariant();
+        var manifest = Path.Combine(projectFolder, prefix + "." + module + ".Api", "module.json");
+        if (File.Exists(manifest))
+        {
+            session.Edit(manifest, "the operation of the access endpoint", json => ModuleWiring.AddAccessOperation(json, key));
+        }
+        else if (session.DryRun)
+        {
+            session.Record(new ReportStep("edit", manifest, "planned", "the operation of the access endpoint"));
+        }
+        else
+        {
+            session.Skip("edit", manifest, $"no module.json: map app.MapEolentAccess(\"{key}\") in the host and list it in the manifest by hand");
+            return;
+        }
+
+        session.Edit(program, "map the access endpoint, GET /api/v1/me/access", code => HostWiring.AddAccessEndpoint(code, key));
+        var test = Path.Combine(root, "tests", prefix + "." + module + ".Tests", "ManifestOperationsTests.cs");
+        if (File.Exists(test))
+        {
+            session.Edit(test, "map the access endpoint in the manifest test", code => HostWiring.AddAccessEndpointToTest(code, module, key));
+        }
+    }
+
     /// <summary>What follows a module: more entities, its migration, the manifest check. (The web steps of <c>--ui</c> are added after them.)</summary>
     private static void AddModuleNext(Session session, string prefix, string module, bool generated)
     {
@@ -794,7 +867,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
     /// <summary>The properties of an existing first entity beyond those of the template's (the placeholder field name and the standard ones); empty when the file is not there.</summary>
     private static List<string> ExtraProperties(string projectFolder, string entity)
     {
-        var standard = new HashSet<string>(["Id", "TenantId", "Name", "CreatedAt", "Version", "UpdatedAt"], StringComparer.Ordinal);
+        var standard = new HashSet<string>(["Id", "TenantId", "Name", "LegacyId", "CreatedAt", "Version", "UpdatedAt"], StringComparer.Ordinal);
         var file = Directory.EnumerateFiles(projectFolder, entity + ".cs", SearchOption.AllDirectories).FirstOrDefault(static f => f.Contains(".Domain", StringComparison.Ordinal));
         return file is null
             ? []
@@ -829,6 +902,32 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
         }
 
         return true;
+    }
+
+    // The commands of a load are those of the application's load project, which holds its modules: they are passed on as they are.
+    private async Task<int> LoadForwardAsync(IReadOnlyList<string> words, string workingDirectory)
+    {
+        var root = HostWiring.FindRoot(workingDirectory);
+        var source = root is null ? null : Path.Combine(root, "src");
+        var projects = source is not null && Directory.Exists(source) ? Directory.GetFiles(source, "*.Load.csproj", SearchOption.AllDirectories) : [];
+        if (projects.Length != 1)
+        {
+            output.WriteLine(projects.Length == 0 ? "Error: there is no load project here (src/<Application>.Load): run `eolent load add` first." : "Error: more than one load project; run it with dotnet run.");
+            return 1;
+        }
+
+        // Built first and run without building, so the answer holds nothing of the build.
+        var (built, log) = await runner.RunAsync("dotnet", ["build", projects[0], "-nologo", "-v", "q"], root!).ConfigureAwait(false);
+        if (built != 0)
+        {
+            output.WriteLine(log);
+            output.WriteLine("Error: the load project does not build.");
+            return 1;
+        }
+
+        var (exit, answer) = await runner.RunAsync("dotnet", ["run", "--no-build", "--project", projects[0], "--", .. words.Skip(1)], root!).ConfigureAwait(false);
+        output.WriteLine(answer);
+        return exit is 0 or 1 or 2 ? exit : 1;
     }
 
     private static async Task<string?> MigrationsAddAsync(Session session, Args args)
@@ -890,13 +989,46 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
     /// </summary>
     private static async Task<bool> RestoreIfNeededAsync(Session session, string host)
     {
-        var assets = Path.Combine(Path.GetDirectoryName(host)!, "obj", "project.assets.json");
-        if (File.Exists(assets) && File.GetLastWriteTimeUtc(assets) >= File.GetLastWriteTimeUtc(host))
+        if (IsRestored(host))
         {
             return true;
         }
 
         return await session.RunAsync(Path.GetDirectoryName(host)!, "dotnet", "restore", host).ConfigureAwait(false);
+    }
+
+    private static bool IsRestored(string host)
+    {
+        var assets = Path.Combine(Path.GetDirectoryName(host)!, "obj", "project.assets.json");
+        return File.Exists(assets) && File.GetLastWriteTimeUtc(assets) >= File.GetLastWriteTimeUtc(host);
+    }
+
+    /// <summary>
+    /// Why the path of a new entity is taken (see <see cref="ServedPaths"/>), or null. The host is restored first where it never was, since the installed packages are read from what a restore wrote;
+    /// a dry run restores nothing and judges what is there. Restored is false when that restore failed.
+    /// </summary>
+    private static async Task<(string? Problem, bool Restored)> PathProblemAsync(Session session, Args args, string root, string moduleFolder, string segment)
+    {
+        var host = args.Get("host") is { } given ? Path.GetFullPath(given, session.WorkingDirectory) : HostWiring.FindHostProject(root, out _);
+        if (host is not null && !File.Exists(host))
+        {
+            host = null;
+        }
+
+        // The installed packages are read from what a restore wrote, whichever file of the build names them.
+        if (host is not null && !session.DryRun)
+        {
+            if (!await RestoreIfNeededAsync(session, host).ConfigureAwait(false))
+            {
+                return (null, false);
+            }
+        }
+        else if (host is not null && !IsRestored(host))
+        {
+            session.Next.Add("the host has no restore that is as new as its project file and a dry run restores nothing, so the paths of its installed add-ons were not fully checked: the real run checks them");
+        }
+
+        return (ServedPaths.Problem(root, host, moduleFolder, segment), true);
     }
 
     private static string? FindHost(Session session, Args args)
