@@ -9,6 +9,8 @@ using Eolent.Kernel.Domain;
 using Eolent.Kernel.Events;
 using Eolent.Kernel.Manifests;
 using Eolent.Kernel.Modules;
+using Eolent.Kernel.Numbering;
+using Eolent.Kernel.Outbox;
 using Eolent.Kernel.Tenants;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
@@ -41,7 +43,10 @@ public sealed class AuditChangeRecorder
     }
 
     /// <summary>The audit events of everything the tracker holds as added, modified or deleted. Call after <c>DetectChanges</c>.</summary>
-    public IReadOnlyList<EventEnvelope> Collect(ChangeTracker tracker)
+    public IReadOnlyList<EventEnvelope> Collect(ChangeTracker tracker) => Collect(tracker, null);
+
+    // With `late`, the entry of a row that waits for a number (IRequiresNumber) is not among the events returned: it goes there, and is built once the number is taken, so that it holds it.
+    internal IReadOnlyList<EventEnvelope> Collect(ChangeTracker tracker, List<DeferredEvent>? late)
     {
         ArgumentNullException.ThrowIfNull(tracker);
         var events = new List<EventEnvelope>();
@@ -87,11 +92,28 @@ public sealed class AuditChangeRecorder
                 translated = entry.State == EntityState.Deleted ? [] : [.. texts[(resourceType, resourceId)]];
             }
 
-            foreach (var (kind, changes, action) in Describe(entry, entity, translated, record))
+            var described = Describe(entry, entity, translated, record);
+            if (late is not null && entry.State is EntityState.Added or EntityState.Modified && entry.Entity is IRequiresNumber { NumberSequenceKey: not null })
             {
-                events.Add(record is null
-                    ? _factory.CreateChange(kind, resourceType, resourceId, tenantId, changes, action)
-                    : _factory.CreateLineChange(kind, resourceType, resourceId, tenantId, changes, (string)record.FindAnnotation(LinesModelConvention.Annotation)!.Value!, recordId!));
+                // The number is a change of the create or of the update, which may have no other; a delete or a restore in the same save says nothing of the values.
+                var numbered = entry.State == EntityState.Added ? AuditKind.Create : AuditKind.Update;
+                described.RemoveAll(d => d.Kind == numbered);
+                late.Add(Later(entry, entity, translated, record, Envelope(numbered, [], null), numbered));
+                Written();
+            }
+
+            foreach (var (kind, changes, action) in described)
+            {
+                events.Add(Envelope(kind, changes, action));
+                Written();
+            }
+
+            EventEnvelope Envelope(AuditKind kind, IReadOnlyList<AuditChange> changes, string? action) => record is null
+                ? _factory.CreateChange(kind, resourceType, resourceId, tenantId, changes, action)
+                : _factory.CreateLineChange(kind, resourceType, resourceId, tenantId, changes, (string)record.FindAnnotation(LinesModelConvention.Annotation)!.Value!, recordId!);
+
+            void Written()
+            {
                 if (resourceId is not null)
                 {
                     written.Add((entry.Metadata.ClrType, resourceId));
@@ -118,6 +140,13 @@ public sealed class AuditChangeRecorder
 
         return events;
     }
+
+    // The entry is made now, with the actor, the time and the trace of this save; its changes are read when the number is there.
+    private DeferredEvent Later(EntityEntry entry, ManifestEntity entity, IReadOnlyList<AuditChange> translated, IReadOnlyForeignKey? record, EventEnvelope made, AuditKind kind) => new(made.Id, made.Type, () =>
+    {
+        entry.DetectChanges();
+        return _factory.WithChanges(made, Describe(entry, entity, translated, record).Find(d => d.Kind == kind).Changes ?? []);
+    });
 
     // A translation names its record's entity as the audit log does, "Module.Entity".
     private bool Audited(string resourceType)
