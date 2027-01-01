@@ -33,6 +33,18 @@ public sealed class HostingEnvironment
     /// <summary>An environment variable of the process.</summary>
     public Func<string, string?> Variable { get; init; } = static name => Environment.GetEnvironmentVariable(name);
 
+    /// <summary>Asks a person at a terminal for one line; null when there is no terminal, and the answer then has to be given as an option.</summary>
+    public Func<string, string?> Ask { get; init; } = static question =>
+    {
+        if (Console.IsInputRedirected)
+        {
+            return null;
+        }
+
+        Console.Error.Write(question);
+        return Console.ReadLine();
+    };
+
     /// <summary>Reads a secret a person types (not echoed); a test returns a value. Null when nobody can answer.</summary>
     public Func<string, string?> ReadSecret { get; init; } = static name =>
     {

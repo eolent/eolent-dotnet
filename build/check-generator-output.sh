@@ -2,14 +2,15 @@
 # Proves that what the eolent command line writes into an application of your own builds with warnings as errors, passes `dotnet format --verify-no-changes` and its tests (hub plan
 # client-of-an-outside-service, decisions 1, 2, 3 and 7): an application with its own tokens and a prefix that sorts after Microsoft (Octo), a module whose first entity is a mirror with a key and server fields,
 # an entity owned by a person and one owned by a department, a child mirror whose key is unique within its parent, an entity with a server field and native create and update, two row actions, a collection action, entities without a text field (named by a number key and by a short id, one with a guid key), an entity with files and files for one that exists (which wires the files module into the host), a job (which wires the jobs module into the host) and a client.
-# Usage: build/check-generator-output.sh   (run from the repository root, after a restore and a Release build)
+# Usage: build/check-generator-output.sh   (run from the repository root; it builds Release first)
 set -euo pipefail
+"$(dirname "$0")/build-release.sh"
 
 root="$(pwd)"
 work="$(mktemp -d)"
-uninstall() { dotnet new uninstall Eolent.Templates >/dev/null 2>&1 || true; }
-trap 'rm -rf "$work" || { sleep 2; rm -rf "$work" || true; }; uninstall' EXIT
-uninstall
+# The template engine keeps what `dotnet new install` adds under the CLI home: a home of its own leaves the templates installed on this machine alone, and goes away with $work.
+export DOTNET_CLI_HOME="$work/home" DOTNET_GENERATE_ASPNET_CERTIFICATE=false
+trap 'rm -rf "$work" || { sleep 2; rm -rf "$work" || true; }' EXIT
 feed="$work/feed"
 mkdir -p "$feed"
 # A cache of its own: the packages of this run have the same version as an earlier run, and the global cache would hand out the old ones.
@@ -50,7 +51,7 @@ test -f tests/Octo.Supply.Tests/MemorySupplierStore.cs || { echo "The shared sto
 echo "2. A child mirror whose key is unique within its parent, an entity with a server field and native create and update, two row actions, a collection action, a job and a client."
 run entity add Offer --module Supply --plural Offers --field supplierId:guid:required:ref=Supplier --field sku:string:required --field price:decimal:precision=18,2 \
   --field syncedAt:datetime --server syncedAt --key sku --key-within supplierId --no-create --no-update --delete
-run entity add Order --module Supply --plural Orders --field number:string:required --field 'state:string:server:values=Draft|Sent:default=Draft' --field remoteId:string:server
+run entity add Order --module Supply --plural Orders --field number:string:required --field instructions:text --field 'terms:text:required:8000' --field 'state:string:server:values=Draft|Sent:default=Draft' --field remoteId:string:server
 ! grep -q 'remoteId\|"state"' src/Octo.Supply/entities/Order.json || { echo "A server field of Order is in its web definition."; exit 1; }
 run action add Supply Supplier refresh --request note:string,force:bool
 run action add Supply Offer re-price --response RepriceResult

@@ -262,6 +262,22 @@ public sealed class PostgreSqlUniqueViolationTests(PostgreSqlFixture fixture) : 
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
 }
 
+/// <summary>The contract of a unique rule that leaves the tenant out, on a real PostgreSql.</summary>
+[Collection("postgresql")]
+[Trait("Category", "Database")]
+public sealed class PostgreSqlAcrossTenantsViolationTests(PostgreSqlFixture fixture) : AcrossTenantsViolationContract
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
+}
+
+/// <summary>The contract of a unique rule of a table an entity owns beside its own, on a real PostgreSql.</summary>
+[Collection("postgresql")]
+[Trait("Category", "Database")]
+public sealed class PostgreSqlOwnedTableViolationTests(PostgreSqlFixture fixture) : OwnedTableViolationContract
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
+}
+
 /// <summary>The AfterNumbering contract on a real PostgreSql.</summary>
 [Collection("postgresql")]
 [Trait("Category", "Database")]
@@ -639,4 +655,14 @@ public sealed class PostgreSqlBatchTests(PostgreSqlFixture fixture) : BatchContr
 
         Assert.Equal(1, undone);
     }
+}
+
+/// <summary>The example of a call to another system between two commits (docs/integrations.md), on a real PostgreSql.</summary>
+[Collection("postgresql")]
+[Trait("Category", "Database")]
+public sealed class PostgreSqlOutsideCallTests(PostgreSqlFixture fixture) : Eolent.Bookings.DataContract.OutsideCallContract
+{
+    protected override string EmptyDatabase() => fixture.EmptyConnectionString(Guid.NewGuid().ToString("N"));
+
+    protected override void UseProvider(DbContextOptionsBuilder builder, string connectionString) => builder.UseEolentPostgreSql(connectionString);
 }

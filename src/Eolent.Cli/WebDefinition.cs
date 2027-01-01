@@ -61,17 +61,11 @@ internal static class WebDefinition
     /// <summary>The definition's file of an entity in a module's folder (<c>src/Acme.Tracker</c>).</summary>
     public static string PathOf(string moduleFolder, string entity) => Path.Combine(moduleFolder, "entities", entity + ".json");
 
-    /// <summary>The API path of an entity's list under <c>/api/v1</c> (<c>workitems</c>).</summary>
-    public static string ApiPath(string plural) => plural.ToLowerInvariant();
-
-    /// <summary>The id parameter of an entity's record path (<c>workitemId</c>).</summary>
-    public static string IdParam(string entity) => entity.ToLowerInvariant() + "Id";
-
     /// <summary>
     /// The definition of <paramref name="entity"/> as the file holds it (two-space indentation, a final newline), of <paramref name="version"/>: version 1 has no values, default or plural of a
     /// reference (the screens then show a text box and the referred record's id; the server still checks the values).
     /// </summary>
-    public static string Text(string module, EntityDefinition entity, IReadOnlyDictionary<string, ReferenceTarget> targets, int version = Version, bool attachments = false, bool import = false)
+    public static string Text(string module, EntityDefinition entity, IReadOnlyDictionary<string, ReferenceTarget> targets, int version = Version, bool attachments = false, bool import = false, bool imported = false, bool createdAt = true, bool search = true, bool listFilters = true, IReadOnlyList<string>? sameRecordAs = null, string? display = null, IReadOnlyList<string>? columns = null)
     {
         ArgumentNullException.ThrowIfNull(entity);
         ArgumentNullException.ThrowIfNull(targets);
@@ -83,13 +77,25 @@ internal static class WebDefinition
             json.WriteString("module", module);
             json.WriteString("entity", entity.Name);
             json.WriteString("plural", entity.Plural);
-            json.WriteString("apiPath", ApiPath(entity.Plural));
-            json.WriteString("idParam", IdParam(entity.Name));
+            json.WriteString("apiPath", entity.Route.Segment);
+            json.WriteString("idParam", entity.Route.IdParam);
             json.WriteString("operationPrefix", char.ToLowerInvariant(module[0]) + module[1..] + entity.Plural);
-            // Only an entity without a text field says what names its rows (its key, or id for a short id); with one, the screens choose it from the fields as before.
-            if (entity.NameWithoutText is { } named)
+            // An imported entity says what names its rows, as its report does; else only an entity without a text field does (its key, or id for a short id), and with one the screens choose it from the fields.
+            if ((display ?? entity.NameWithoutText) is { } named)
             {
                 json.WriteString("display", named);
+            }
+
+            // The columns of the list after the one that names the record, where the owner of an imported table chose them.
+            if (columns is not null)
+            {
+                json.WriteStartArray("columns");
+                foreach (var column in columns)
+                {
+                    json.WriteStringValue(column);
+                }
+
+                json.WriteEndArray();
             }
 
             json.WriteStartArray("fields");
@@ -102,9 +108,19 @@ internal static class WebDefinition
                 json.WriteString("name", field.Wire);
                 json.WriteString("type", TypeName(field.Type));
                 json.WriteBoolean("required", field.Required);
+                if (field.ReadOnly)
+                {
+                    json.WriteBoolean("readOnly", true);
+                }
+
                 if (field.Type == FieldType.String)
                 {
                     json.WriteNumber("length", field.Length);
+                }
+
+                if (field.Long)
+                {
+                    json.WriteBoolean("long", true);
                 }
 
                 if (field.Reference is not null)
@@ -132,8 +148,63 @@ internal static class WebDefinition
             }
 
             json.WriteEndArray();
+
+            // The groups of the screens, in the order their first fields come in; titles that differ only in case are one group. A version 1 reader knows none.
+            var groups = entity.ClientFields.Where(f => f.Group is not null && f.Name != ownerName && version >= 2)
+                .GroupBy(static f => EntityDefinition.GroupName(f.Group!), StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            if (groups.Count > 0)
+            {
+                json.WriteStartArray("groups");
+                foreach (var group in groups)
+                {
+                    json.WriteStartObject();
+                    json.WriteString("name", group.Key);
+                    json.WriteStartObject("title");
+                    json.WriteString("en", group.First().Group);
+                    json.WriteEndObject();
+                    json.WriteStartArray("fields");
+                    foreach (var member in group)
+                    {
+                        json.WriteStringValue(member.Wire);
+                    }
+
+                    json.WriteEndArray();
+                    json.WriteEndObject();
+                }
+
+                json.WriteEndArray();
+            }
             json.WriteBoolean("create", entity.Create);
             json.WriteBoolean("update", entity.Update);
+            // An imported table: another application writes it too (spec/api-conventions.md section 8).
+            if (imported)
+            {
+                json.WriteBoolean("externalChanges", true);
+                // A list that does not filter by a reference has no section under the record it refers to.
+                if (!listFilters)
+                {
+                    json.WriteBoolean("listFilters", false);
+                }
+
+                // The sections of the entities that refer to one of these are put under this record too.
+                if (sameRecordAs is { Count: > 0 })
+                {
+                    json.WriteStartArray("sameRecordAs");
+                    foreach (var name in sameRecordAs)
+                    {
+                        json.WriteStringValue(name);
+                    }
+
+                    json.WriteEndArray();
+                }
+            }
+
+            if (!createdAt)
+            {
+                json.WriteBoolean("createdAt", false);
+            }
+
             json.WriteBoolean("delete", entity.Delete);
             json.WriteString("deletePermission", entity.DeletePermission);
             if (entity.SoftDelete)
@@ -158,6 +229,11 @@ internal static class WebDefinition
                 if (version >= 2)
                 {
                     json.WriteString("plural", target.Plural);
+                    if (target.Module is not null)
+                    {
+                        json.WriteString("module", target.Module);
+                    }
+
                     if (target.Lookup)
                     {
                         json.WriteBoolean("lookup", true);
@@ -167,6 +243,12 @@ internal static class WebDefinition
             }
 
             json.WriteEndObject();
+            // Version 2: the list takes q together with its filters, sorts and pages: the screens get the search box. A list made before answers a search by itself only.
+            if (search && version >= 2)
+            {
+                json.WriteBoolean("search", true);
+            }
+
             if (entity.Lookup && version >= 2)
             {
                 json.WriteBoolean("lookup", true);
@@ -224,7 +306,7 @@ internal static class WebDefinition
             using var document = JsonDocument.Parse(File.ReadAllText(path));
             var root = document.RootElement;
             var strings = root.GetProperty("fields").EnumerateArray()
-                .Where(static f => f.GetProperty("type").GetString() == "string")
+                .Where(static f => f.GetProperty("type").GetString() == "string" && !(f.TryGetProperty("long", out var isLong) && isLong.ValueKind == JsonValueKind.True))
                 .Select(static f => (Name: f.GetProperty("name").GetString()!, Required: f.GetProperty("required").GetBoolean(), Free: !f.TryGetProperty("values", out _)))
                 .ToList();
             var texts = strings.Any(static f => f.Free) ? [.. strings.Where(static f => f.Free)] : strings;

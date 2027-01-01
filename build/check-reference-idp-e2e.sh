@@ -3,12 +3,15 @@
 # module with Identity:AutoProvision OFF (the first administrator by the invitation of Tenants:Bootstrap, a second user by an invitation from the administrator), answers GET /api/v1/me/access, and keeps two
 # tenants apart. A host operator creates the second tenant and add-tenant.sh gives it an organisation with that tenant's id.
 # It creates the organisation Globex, so it needs a stack that has not run it before (`up.sh reset`, `up.sh`, `bootstrap.sh`): a second run is refused by add-tenant.sh because the claim target has bound Globex to the first run's tenant.
-# Usage: build/check-reference-idp-e2e.sh   (from the repository root, after `dotnet build Eolent.sln -c Release`, with deploy/reference-idp/up.sh and bootstrap.sh done; Docker for a PostgreSQL)
+# Usage: build/check-reference-idp-e2e.sh   (from the repository root; it builds Release first, with deploy/reference-idp/up.sh and bootstrap.sh done; Docker for a PostgreSQL)
 set -euo pipefail
+"$(dirname "$0")/build-release.sh"
 
 root="$(pwd)"
 idp="$root/deploy/reference-idp"
 work="$(mktemp -d)"
+# The template engine keeps what `dotnet new install` adds under the CLI home: a home of its own leaves the templates installed on this machine alone, and goes away with $work.
+export DOTNET_CLI_HOME="$work/home" DOTNET_GENERATE_ASPNET_CERTIFICATE=false
 pg="eolent-e2e-pg-$$"
 hostpid=""
 cleanup() {
@@ -16,8 +19,6 @@ cleanup() {
   if [ -n "$hostpid" ]; then pkill -P "$hostpid" 2>/dev/null || true; kill "$hostpid" 2>/dev/null || true; fi
   if [ "$status" != 0 ] || [ "$failed" != 0 ]; then [ -z "${hostlog:-}" ] || { echo "--- the host's log"; tail -n 80 "$hostlog" || true; } >&2; fi
   docker rm -f "$pg" >/dev/null 2>&1 || true
-  dotnet new uninstall "$root/templates/eolent-app" >/dev/null 2>&1 || true
-  dotnet new uninstall "$root/templates/eolent-module" >/dev/null 2>&1 || true
   # A process that is still shutting down can write into the folder while it is removed ("Directory not empty"): that must not fail a check whose steps all passed.
   rm -rf "$work" || { sleep 2; rm -rf "$work" || true; }
 }
@@ -38,7 +39,6 @@ feed="$work/feed"; mkdir -p "$feed"
 export NUGET_PACKAGES="$work/packages"
 version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Directory.Build.props | head -n 1)
 dotnet pack Eolent.sln -c Release -o "$feed" --no-build >/dev/null 2>&1
-dotnet new uninstall "$root/templates/eolent-app" >/dev/null 2>&1 || true
 dotnet new install "$root/templates/eolent-app" >/dev/null
 cd "$work"
 dotnet tool install Eolent.Cli --tool-path "$work/tools" --add-source "$feed" --version "$version" >/dev/null
