@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Text.Json;
@@ -100,13 +101,15 @@ public sealed class LocalizationEndpointTests
 
         var manifest = host.Services.GetRequiredService<IModuleCatalog>().Find("localization")!;
 
-        Assert.Equal("Localization.DefaultCulture", Assert.Single(manifest.Settings).Name);
-        Assert.Equal(SettingScope.Tenant, manifest.Settings[0].Scope);
-        var operation = Assert.Single(manifest.Operations);
-        Assert.Equal("localizationResourcesGet", operation.OperationId);
+        Assert.Equal(["Localization.DefaultCulture", "Localization.ContentLanguages"], manifest.Settings.Select(static s => s.Name));
+        Assert.All(manifest.Settings, static setting => Assert.Equal(SettingScope.Tenant, setting.Scope));
+        var operation = Assert.Single(manifest.Operations, static o => o.OperationId == "localizationResourcesGet");
         Assert.Equal("/api/v1/localization/resources/{culture}", operation.Path);
         Assert.Equal(Tenancy.None, operation.Tenancy);
         Assert.Null(operation.Permission);
+        var languages = Assert.Single(manifest.Operations, static o => o.OperationId == "localizationContentLanguagesGet");
+        Assert.Equal(Tenancy.TenantScoped, languages.Tenancy);
+        Assert.Null(languages.Permission);
     }
 
     [Fact]

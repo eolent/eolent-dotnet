@@ -6781,6 +6781,74 @@
         }
       }
     },
+    "/api/v1/localization/content-languages": {
+      "get": {
+        "operationId": "localizationContentLanguagesGet",
+        "tags": [
+          "localization"
+        ],
+        "summary": "The languages in which the tenant keeps texts. Any signed-in user.",
+        "x-eolent-tenancy": "tenantScoped",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The languages in which the tenant keeps texts. Any signed-in user.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "languages": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "languages"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed or fails validation, or a tenant is required.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller lacks the permission, the feature is off, or the tenant is suspended or does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/localization/resources/{culture}": {
       "get": {
         "operationId": "localizationResourcesGet",
@@ -20299,7 +20367,7 @@
         "x-eolent-filterable": [
           "name"
         ],
-        "x-eolent-searchable": false,
+        "x-eolent-searchable": true,
         "parameters": [
           {
             "name": "limit",
@@ -20331,6 +20399,20 @@
             "schema": {
               "type": "boolean",
               "default": false
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "language",
+            "in": "query",
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -20364,6 +20446,27 @@
                           "updatedAt": {
                             "type": "string",
                             "format": "date-time"
+                          },
+                          "translations": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "additionalProperties": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "localized": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "additionalProperties": {
+                              "type": "string"
+                            }
                           }
                         },
                         "required": [
@@ -20464,6 +20567,9 @@
                 "properties": {
                   "name": {
                     "type": "string"
+                  },
+                  "translations": {
+                    "default": null
                   }
                 },
                 "required": [
@@ -20498,6 +20604,27 @@
                     "updatedAt": {
                       "type": "string",
                       "format": "date-time"
+                    },
+                    "translations": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "additionalProperties": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "localized": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "additionalProperties": {
+                        "type": "string"
+                      }
                     }
                   },
                   "required": [
@@ -20594,6 +20721,13 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "language",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -20621,6 +20755,27 @@
                     "updatedAt": {
                       "type": "string",
                       "format": "date-time"
+                    },
+                    "translations": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "additionalProperties": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "localized": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "additionalProperties": {
+                        "type": "string"
+                      }
                     }
                   },
                   "required": [
@@ -20725,7 +20880,8 @@
                 "properties": {
                   "name": {
                     "type": "string"
-                  }
+                  },
+                  "translations": true
                 }
               }
             },
@@ -20735,7 +20891,8 @@
                 "properties": {
                   "name": {
                     "type": "string"
-                  }
+                  },
+                  "translations": true
                 }
               }
             }
@@ -20766,6 +20923,27 @@
                     "updatedAt": {
                       "type": "string",
                       "format": "date-time"
+                    },
+                    "translations": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "additionalProperties": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "localized": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "additionalProperties": {
+                        "type": "string"
+                      }
                     }
                   },
                   "required": [

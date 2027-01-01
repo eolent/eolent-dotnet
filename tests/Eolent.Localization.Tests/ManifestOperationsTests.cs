@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using Eolent.Kernel.AspNetCore;
 using Eolent.Kernel.Modules;
 using Eolent.Localization.Api;
@@ -24,7 +25,7 @@ public sealed class ManifestOperationsTests
     }
 
     [Fact]
-    public void The_manifest_lists_exactly_the_operation_the_endpoint_declares()
+    public void The_manifest_lists_exactly_the_operations_the_endpoints_declare()
     {
         var builder = WebApplication.CreateBuilder();
         builder.Services.AddEolent(b => b.AddModule(new LocalizationModule()));
@@ -45,6 +46,6 @@ public sealed class ManifestOperationsTests
         var problems = ManifestOperations.Check(operations, app.Services.GetRequiredService<IModuleCatalog>());
 
         Assert.True(problems.Count == 0, string.Join(Environment.NewLine, problems));
-        Assert.Equal("localizationResourcesGet", Assert.Single(operations).OperationId);
+        Assert.Equal(["localizationContentLanguagesGet", "localizationResourcesGet"], operations.Select(static o => o.OperationId).Order(StringComparer.Ordinal));
     }
 }

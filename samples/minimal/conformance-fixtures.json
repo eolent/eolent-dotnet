@@ -164,6 +164,12 @@
       "importer": { "tokenEnv": "EOLENT_TOKEN_IM_IMPORTER" }
     }
   },
+  "contentLanguages": {
+    "collectionPath": "/api/v1/widgets",
+    "createBody": {},
+    "property": "name",
+    "otherProperty": "createdAt"
+  },
   "lines": {
     "collectionPath": "/api/v1/orders",
     "record": {
@@ -267,6 +273,7 @@
       "peopleLookup",
       "softDelete",
       "import",
+      "contentLanguages",
       "lines"
     ],
     "culture": "cs"

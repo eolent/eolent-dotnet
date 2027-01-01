@@ -23,6 +23,10 @@ EF migrations are provider-specific, so if every module shipped its own for ever
 - The template host applies them with `--migrate` (`dotnet run --project src/<App>.Host -- --migrate`, or the image run with `--migrate`): it needs the database and nothing else, exits 0 when the schema is current and 1 with the reason otherwise. In Development the template host applies the migrations itself once the application has one (`eolent migrations add Initial`) and builds the tables from the model (`EnsureCreated`) while it has none. `EolentDatabase.MigrateAsync` refuses a database that has tables but no migration history (one that `EnsureCreated` made) with a sentence that says to drop it, and changes nothing. Where the model maps tables of another application (excluded from migrations, as `eolent db import` generates them), those tables are expected, and only the application's own tables count.
 - The tests of this repository build the schema from the model (`EnsureCreated`) because the sample context has no migrations.
 
+## Translations
+
+An application with translated entities has the table `eolent_translations` (`docs/content-languages.md`).
+
 ## The outbox table
 
 `eolent_outbox` holds one row per event, written in the same `SaveChanges` as the change that caused it (so in the same transaction), and read by the dispatcher. It is the only table the framework itself owns. It is not tenant-filtered (the dispatcher runs with no tenant); each row carries its event's tenant id. The host's pruning service deletes **delivered** rows older than `Outbox:RetainDelivered` (seven days by default; zero or less keeps them for ever), in batches of `Outbox:PruneBatchSize` every `Outbox:PruneInterval` (500 and one hour); it never deletes a row that is waiting, has failed, or is dead. The rest of the background jobs (D18) are still planned.
