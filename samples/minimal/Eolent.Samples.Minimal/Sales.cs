@@ -517,6 +517,20 @@ namespace Eolent.Samples.Minimal
             return Results.Created($"{kind.Path}/{record.Id}", Show(record, lines));
         }
 
+        // A name is matched as the reader of the body matches it, whatever its letter case: a value that is read is never dropped.
+        private static JsonElement? Named(JsonElement body, string name)
+        {
+            foreach (var property in body.EnumerateObject())
+            {
+                if (string.Equals(property.Name, name, StringComparison.OrdinalIgnoreCase))
+                {
+                    return property.Value;
+                }
+            }
+
+            return null;
+        }
+
         private static async Task<IResult> UpdateAsync<TRecord, TLine>(DocumentKind<TRecord, TLine> kind, HttpContext context, SampleContext db, IUnitOfWork unit, IIdGenerator ids, TimeProvider time, LineLimit limit)
             where TRecord : SalesDocument, new()
             where TLine : SalesLine, new()
@@ -526,7 +540,7 @@ namespace Eolent.Samples.Minimal
             var body = await context.Request.ReadJsonBodyAsync<JsonElement>(context.RequestAborted).ConfigureAwait(false);
             var errors = new List<ValidationItem>();
             var patch = context.Request.ReadRecord<DocumentInput>(body, errors);
-            var input = new DocumentInput(body.TryGetProperty("title", out _) ? patch.Title : record.Title, body.TryGetProperty("note", out _) ? patch.Note : record.Note);
+            var input = new DocumentInput(Named(body, "title") is null ? record.Title : patch.Title, Named(body, "note") is null ? record.Note : patch.Note);
             var sent = context.Request.ReadLines<LineInput>(body, limit, nullIsNone: false, errors);
             var existing = await LinesAsync(db, kind, record.Id, context.RequestAborted).ConfigureAwait(false);
             var set = Check(input, sent, existing, errors);
@@ -605,7 +619,7 @@ namespace Eolent.Samples.Minimal
                 throw new EolentValidationException(errors);
             }
 
-            if (body.TryGetProperty("id", out var named) && named.ValueKind != JsonValueKind.Null)
+            if (Named(body, "id") is { ValueKind: not JsonValueKind.Null } named)
             {
                 var id = named.ValueKind == JsonValueKind.String && Guid.TryParse(named.GetString(), out var key) ? key : (Guid?)null;
                 if (id is null || !await db.Set<TRecord>().AsNoTracking().AnyAsync(r => r.Id == id, context.RequestAborted).ConfigureAwait(false))
