@@ -457,3 +457,5 @@ dotnet tool restore && dotnet restore && dotnet nuget-license -i Eolent.sln -t -
 ```
 
 CI runs the same on every pull request (`format`, `build`, `licences`, and `DCO sign-off`).
+
+A change to what `eolent` generates for the web project also has to pass `build/check-generated-screens.sh <kit tarballs>` (job `generated screens in a browser`): an application with long text, groups, a lookup, a reference, a child section, soft delete, a department-owned entity and an import is generated, and Playwright (`build/web-browser/screens`) works with it as an administrator and as a person who may only read. A new kind of field or screen gets a step there.
