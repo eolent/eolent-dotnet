@@ -57,9 +57,79 @@ public sealed partial class CliApp
         if (!session.Failed)
         {
             ImportNext(session, prefix, module, shape, files);
+            if (await AddImportButtonAsync(session, root, WebDefinition.PathOf(moduleFolder, entity), module, entity).ConfigureAwait(false))
+            {
+                session.Next.Add("eolent web sync   (the button calls the import, which the host's API description must have)");
+                session.Next.Add("cd web && npm run typecheck && npm test");
+            }
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// Puts Import from Excel into the screens written before the entity had an import, with <c>@eolent/web import</c> (which keeps what was edited). Nothing runs where there is no such screen, or where the screen
+    /// has the import's file already: a button that a person took away stays away. True when the tool ran.
+    /// </summary>
+    private static async Task<bool> AddImportButtonAsync(Session session, string root, string definition, string module, string entity)
+    {
+        var web = Path.Combine(root, WebFolder);
+        var screens = Path.Combine(web, "src", "modules", Kebab(module));
+        if (!File.Exists(Path.Combine(screens, Kebab(entity) + ".tsx")) || File.Exists(Path.Combine(screens, Kebab(entity) + ".import.tsx")))
+        {
+            return false;
+        }
+
+        var version = WebTool.ApplicationVersion(root);
+        if (!WebTool.CanAddImportButton(version))
+        {
+            session.Next.Add($"the list of {entity} has no Import from Excel button: @eolent/web {version} cannot add it; raise EolentVersion to {WebTool.FirstImportScreensRelease} or later and run `eolent web sync`");
+            return false;
+        }
+
+        if (!session.DryRun && await WebTool.ProblemAsync(session, root, version).ConfigureAwait(false) is { } problem)
+        {
+            session.Next.Add($"the list of {entity} has no Import from Excel button: {problem}; then run `eolent web sync`");
+            return false;
+        }
+
+        return await WebTool.RunAsync(session, root, version, "import", "--definition", definition, "--web", web).ConfigureAwait(false);
+    }
+
+    /// <summary>The entities that have an import and, perhaps, screens written before it: their buttons are added, as <c>import add</c> does.</summary>
+    private static async Task AddImportButtonsAsync(Session session, string root)
+    {
+        var source = Path.Combine(root, "src");
+        if (!Directory.Exists(source))
+        {
+            return;
+        }
+
+        foreach (var definition in Directory.EnumerateDirectories(source).Select(static m => Path.Combine(m, "entities")).Where(Directory.Exists)
+            .SelectMany(static f => Directory.EnumerateFiles(f, "*.json")).Order(StringComparer.Ordinal))
+        {
+            string? module = null;
+            string? entity = null;
+            try
+            {
+                using var document = JsonDocument.Parse(File.ReadAllText(definition));
+                var json = document.RootElement;
+                if (json.ValueKind == JsonValueKind.Object && json.TryGetProperty("import", out var import) && import.ValueKind == JsonValueKind.True
+                    && json.TryGetProperty("module", out var m) && json.TryGetProperty("entity", out var e))
+                {
+                    (module, entity) = (m.GetString(), e.GetString());
+                }
+            }
+            catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException)
+            {
+                // Not an entity definition that can be read: eolent-web screens says so when it is asked for.
+            }
+
+            if (module is not null && entity is not null)
+            {
+                await AddImportButtonAsync(session, root, definition, module, entity).ConfigureAwait(false);
+            }
+        }
     }
 
     /// <summary>The files of a module by their path relative to its folder, with the files that this run is about to write (a dry run writes none).</summary>

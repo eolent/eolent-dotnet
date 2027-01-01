@@ -63,6 +63,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
             A row has the properties of the create request. A reference of the module may be given as a text (partnerId as "partner"): the linked record's key, else its name, or the code or name of a lookup; a record
             named by a short id cannot be looked up, so the row gives its id, as for a department. A row whose key a record has is skipped. Writes the operation and its tests (they need Docker), the permission and
             the manifest; in code changed by hand it says what to add where a place is not found. A repeat changes nothing.
+            A list screen written before gets the Import from Excel button (eolent-web import; `eolent web sync` does the same); a screen changed where the button goes is left and named.
         eolent attachments add <Module> <Entity> [--prefix <Prefix>]
             Gives the records of an existing entity files (spec/files.md): the operations under /api/v1/<plural>/{id}/files, who may read the record lists and downloads them and who may update it adds and removes them, with their tests;
             the files go when the record is deleted. Writes new files and adds lines to the module's own; the first time it also puts the files module into the host (then: eolent migrations add AddFiles). Needs the entity's update operation.
