@@ -7,6 +7,7 @@ using Eolent.Files.PublicImages;
 using Eolent.Identity.Api;
 using Eolent.Identity.Application;
 using Eolent.Jobs.Api;
+using Eolent.Kafka;
 using Eolent.Kernel.AspNetCore;
 using Eolent.Kernel.Authorization;
 using Eolent.Kernel.Data;
@@ -39,6 +40,9 @@ var providerTokens = new ProviderTokens(key, issuer);
 var bench = builder.Configuration["EOLENT_SAMPLE_BENCH"] == "1";
 var connection = builder.Configuration["EOLENT_SAMPLE_CONNECTION"] ?? "Host=localhost;Port=5432;Username=postgres;Password=postgres;Database=eolent_sample";
 
+// The Kafka module (KafkaConformance), when a broker is named: the sample runs without one otherwise.
+var kafka = builder.Configuration["EOLENT_SAMPLE_KAFKA"] is { Length: > 0 } brokers ? brokers : null;
+
 builder.Services.AddEolent(modules =>
 {
     modules.AddModule(new TenantsModule());
@@ -55,12 +59,19 @@ builder.Services.AddEolent(modules =>
     modules.AddModule(new RegistersModule());
     modules.AddModule(new NotesModule());
     modules.AddModule(new ContractsModule());
+    modules.AddModule(new SalesModule());
+    if (kafka is not null)
+    {
+        modules.AddModule(new KafkaModule(KafkaConformance.Options(kafka)));
+    }
     if (bench)
     {
         modules.AddModule(new GadgetsModule());
     }
 });
 builder.Services.AddEolentTenancy();
+// The most lines of one order, quote or visit (500 without it); the conformance run sets a small one.
+builder.Services.AddEolentLineLimit(builder.Configuration.GetValue("Eolent:Lines:MaxPerRecord", Eolent.Kernel.Lines.LineLimit.Default));
 // The kernel's default is OFF. The sample turns the option on only because the conformance fixtures have an operator who reads a tenant's data once it acts within it (its host-level role names tenant
 // permissions). WARNING: such a permission passes in EVERY tenant that operator switches into; do not copy this line unless you mean to give operators that reach.
 builder.Services.AddEolentAuthorization(options =>
@@ -86,6 +97,10 @@ builder.Services.AddEolentDataProtection(builder.Configuration);
 // The incoming webhook of the conformance suite (IncomingHooks): the sender's registration "alpha" is tenant A's.
 builder.Services.AddSingleton<IIncomingWebhookRegistrations, IncomingHooks.Registrations>();
 builder.Services.AddScoped<Eolent.Kernel.Mail.IInboundMailHandler, InboundMailHooks.SubjectWidgetHandler>();
+if (kafka is not null)
+{
+    builder.Services.AddScoped<Eolent.Kernel.Outbox.IEventSubscriber, KafkaConformance.MarkerWidgetHandler>();
+}
 // Webhook targets are checked (no internal addresses); Eolent:OutgoingAddresses:Exempt names the conformance suite's receiver in CI (a test deployment only).
 builder.Services.AddEolentOutgoingAddresses(builder.Configuration);
 builder.Services.AddEolentListQueries();
@@ -121,6 +136,7 @@ app.MapEolentWidgets();
 app.MapEolentRegisters();
 app.MapEolentNotes();
 app.MapEolentContracts();
+app.MapEolentSales();
 SoftDeleteConformance.Map(app, app.Environment);
 if (bench)
 {
@@ -130,6 +146,7 @@ if (bench)
 IncomingHooks.Map(app);
 InboundMailHooks.Map(app);
 MailConformance.Map(app, app.Environment);
+QueueConformance.Map(app, app.Environment);
 app.MapEolentOpenApi(options => options.Title = "Eolent minimal sample");
 
 // `dotnet run -- --manifests=check` fails when a module's manifest does not list exactly the operations its endpoints declare; `--manifests=update` rewrites the manifests from the code (decision MF1).

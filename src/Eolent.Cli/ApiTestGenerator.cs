@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 
 namespace Eolent.Cli;
@@ -163,20 +164,60 @@ internal static class ApiTestGenerator
 
         """;
 
+    // Numbers of a series (--number): the next one of the tenant, and a series of its own in another tenant. A second record of a tenant is left out where the sample values are a key, and another tenant
+    // where only the sample department's administrator can create one.
+    private static string NumberTest(EntityDefinition entity)
+    {
+        if (entity.NumberField is not { } number || !entity.Create)
+        {
+            return string.Empty;
+        }
+
+        var steps = new List<(string Admin, string Tenant, string Number)> { ("AdminA", "TenantA", "000001") };
+        if (entity.KeyField is null)
+        {
+            steps.Add(("AdminA", "TenantA", "000002"));
+        }
+
+        if (entity.Owned != "department")
+        {
+            steps.Add(("AdminB", "TenantB", "000001"));
+        }
+
+        var body = string.Concat(steps.Select((s, i) => $$"""
+
+                    var id{{i}} = await CreateAsync(host, @Module@ApiHost.{{s.Admin}}, @Module@ApiHost.{{s.Tenant}});
+                    using var client{{i}} = host.Client(@Module@ApiHost.{{s.Admin}}, @Module@ApiHost.{{s.Tenant}});
+                    using var read{{i}} = await client{{i}}.GetAsync(new Uri($"/api/v1/@segment@/{id{{i}}}", UriKind.Relative));
+                    Assert.Equal("{{s.Number}}", (await @Module@ApiHost.ReadAsync(read{{i}})).GetProperty("{{number.Wire}}").GetString());
+
+            """));
+        return $$"""
+
+                [Fact]
+                public async Task A_new_@entity@_takes_the_next_number_of_its_tenant()
+                {
+                    await using var host = new @Module@ApiHost();
+            {{body.TrimEnd('\n')}}
+                }
+
+            """;
+    }
+
     /// <summary>The API tests of one entity, with the template's markers (<c>@Entity@</c>, the operation blocks) still in it.</summary>
     public static string TestsFile(EntityDefinition entity)
     {
         ArgumentNullException.ThrowIfNull(entity);
         var references = entity.Fields.Where(static f => f.Reference is not null).ToList();
         var targets = references.Select(static f => f.Reference!).Distinct(StringComparer.Ordinal).ToList();
-        var adders = string.Concat(targets.Select(static t => $$"""
+        var adders = string.Concat(targets.Select(t => $$"""
 
                 // A {{t}} of the tenant, added through the data layer: a row the @Entity@ can refer to.
                 private static async Task<Guid> Add{{t}}Async(@Module@ApiHost host, Guid tenant)
                 {
                     var id = Guid.CreateVersion7();
                     var now = DateTimeOffset.UtcNow;
-                    await host.InTenantAsync(tenant, context => context.Set<{{t}}>().Add(new {{t}} { Id = id, CreatedAt = now, UpdatedAt = now }));
+                    await host.InTenantAsync(tenant, context => context.Set<{{t}}>().Add(new {{t}} { Id = id, {{EntityDefinition.NumberAssignment(t == entity.Name ? entity.NumberField?.Name : entity.ReferredNumbers.GetValueOrDefault(t))}}CreatedAt = now, UpdatedAt = now }));
                     return id;
                 }
 
@@ -252,7 +293,7 @@ internal static class ApiTestGenerator
 
             """
             : string.Empty;
-        // Three rows with the same name: a search has more matches than the page, so it must say where the next page starts (never cut without a nextCursor), in the default order and in a sort.
+        // Three rows with the same name (numbered ones share the leading zeros of their numbers): a search has more matches than the page, so it must say where the next page starts (never cut without a nextCursor), in the default order and in a sort.
         var searchTest = entity.Create && !entity.Lookup && entity.Key is null && entity.Display is { } named
             ? $$"""
 
@@ -267,7 +308,7 @@ internal static class ApiTestGenerator
                     }
 
                     using var client = host.Client(@Module@ApiHost.AdminA, @Module@ApiHost.TenantA);
-                    var search = "/api/v1/@segment@?limit=2&includeTotal=true{{(EntityDefinition.CanSort(named) ? $"&sort={named.Wire}" : string.Empty)}}&q=" + Uri.EscapeDataString({{named.Sample}});
+                    var search = "/api/v1/@segment@?limit=2&includeTotal=true{{(EntityDefinition.CanSort(named) ? $"&sort={named.Wire}" : string.Empty)}}&q=" + Uri.EscapeDataString({{(named.Numbered ? "\"00000\"" : named.Sample)}});
                     using var first = await client.GetAsync(new Uri(search, UriKind.Relative));
                     Assert.Equal(HttpStatusCode.OK, first.StatusCode);
                     var page = await @Module@ApiHost.ReadAsync(first);
@@ -359,6 +400,7 @@ internal static class ApiTestGenerator
                     Assert.Equal(HttpStatusCode.Forbidden, create.StatusCode);
             @CreateEnd@
                 }
+            {{NumberTest(entity).TrimEnd('\n')}}
             {{foreignTest.TrimEnd('\n')}}
             {{secretTest.TrimEnd('\n')}}
             {{searchTest.TrimEnd('\n')}}

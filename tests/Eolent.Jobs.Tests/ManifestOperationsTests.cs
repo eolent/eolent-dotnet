@@ -66,7 +66,7 @@ public sealed class ManifestOperationsTests
         var ids = operations.Select(static o => o.OperationId).ToHashSet(StringComparer.Ordinal);
         var pinned = new[]
         {
-            "jobsJobsList", "jobsJobsRun", "jobsJobsPause", "jobsJobsResume", "jobsJobRunsList", "jobsJobRunsGet",
+            "jobsJobsList", "jobsJobsRun", "jobsJobsPause", "jobsJobsResume", "jobsJobRunsList", "jobsJobRunsGet", "jobsJobsRetryFailed", "jobsJobRunsRetry",
             "jobsHostJobsList", "jobsHostJobsRun", "jobsHostJobsPause", "jobsHostJobsResume", "jobsHostJobRunsList", "jobsHostJobRunsGet",
             "jobsHolidaysList", "jobsHolidaysCreate", "jobsHolidaysDelete",
         };

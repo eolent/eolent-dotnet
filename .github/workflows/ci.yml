@@ -105,6 +105,8 @@ jobs:
             project: tests/Eolent.Kernel.Data.SqlServer.Tests
           - database: s3 (files store)
             project: tests/Eolent.Files.Tests
+          - database: mongodb
+            project: tests/Eolent.MongoDb.Tests
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6
@@ -598,7 +600,7 @@ jobs:
     name: conformance (sample)
     runs-on: ubuntu-latest
     env:
-      HUB_REF: 251bc76671665323284ab2f5c5e91ba7056234d5
+      HUB_REF: 32dee9d1af088ccfce439187d479fd4f6e4252a1
       SAMPLE: samples/minimal/Eolent.Samples.Minimal
     services:
       postgres:
@@ -653,14 +655,24 @@ jobs:
           echo "Eolent__OutgoingAddresses__Exempt__1=127.0.0.1:8025" >> "$GITHUB_ENV"
           for i in $(seq 1 20); do curl -s -o /dev/null http://127.0.0.1:8097/received && exit 0; sleep 0.5; done
           echo "The mail catcher did not start"; cat "$RUNNER_TEMP/catcher.log"; exit 1
+      # The suite's Kafka broker (categories "Kafka out" and "Kafka in"): the sample writes to it and reads from it, and the suite does both with samples/minimal/kafka-command.mjs.
+      - name: Start the Kafka broker
+        run: |
+          docker run -d --name eolent-kafka -p 9092:9092 apache/kafka:4.1.1
+          for i in $(seq 1 60); do docker exec eolent-kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list > /dev/null 2>&1 && break; sleep 1; done
+          for topic in eolent.out eolent.in eolent.in.a; do
+            docker exec eolent-kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --create --topic "$topic" --partitions 1 --replication-factor 1
+          done
       - name: Start the sample host
         run: |
+          EOLENT_SAMPLE_KAFKA=localhost:9092 \
           EOLENT_SAMPLE_CONNECTION="Host=localhost;Port=5432;Username=postgres;Password=postgres;Database=eolent_sample" \
           EOLENT_SAMPLE_TOKENS_FILE="$RUNNER_TEMP/tokens.env" \
           EOLENT_MAIL_SMTP_PORT=8025 \
           EOLENT_FILES_MAX_BYTES=65536 \
           EOLENT_FILES_PUBLIC_MAX_SIDE=32 \
           Eolent__Import__MaxRows=20 \
+          Eolent__Lines__MaxPerRecord=6 \
           EOLENT_GROUP_TOKENS_PORT=8091 \
           ASPNETCORE_URLS=http://localhost:8080 \
           nohup dotnet run --no-build -c Release --project ${{ env.SAMPLE }} > "$RUNNER_TEMP/sample.log" 2>&1 &
@@ -681,6 +693,8 @@ jobs:
           EOLENT_REQUIRE_ALL_PRINCIPALS=1 \
           EOLENT_AUDIT_WAIT_MS=30000 \
           EOLENT_GROUP_TOKEN_URL=http://127.0.0.1:8091/group-tokens \
+          EOLENT_KAFKA_COMMAND="node $GITHUB_WORKSPACE/samples/minimal/kafka-command.mjs" \
+          EOLENT_REQUEST_TIMEOUT_MS=30000 \
           node --test hub/conformance/tests/*.test.mjs
       - name: Paging under every declared sort, one item at a time
         run: |

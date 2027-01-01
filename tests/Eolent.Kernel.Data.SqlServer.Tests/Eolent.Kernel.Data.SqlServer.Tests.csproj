@@ -27,6 +27,7 @@
     <ProjectReference Include="..\..\src\Eolent.Files\Eolent.Files.PublicImages\Eolent.Files.PublicImages.csproj" />
     <ProjectReference Include="..\..\src\Eolent.Mail\Eolent.Mail\Eolent.Mail.csproj" />
     <ProjectReference Include="..\..\src\Eolent.Webhooks\Eolent.Webhooks\Eolent.Webhooks.csproj" />
+    <ProjectReference Include="..\..\src\Eolent.Kafka\Eolent.Kafka.csproj" />
   </ItemGroup>
 
   <ItemGroup>
@@ -41,6 +42,7 @@
     <Compile Include="..\Shared\FilesContract\*.cs" LinkBase="FilesContract" />
     <Compile Include="..\Shared\MailContract\*.cs" LinkBase="MailContract" />
     <Compile Include="..\Shared\WebhooksContract\*.cs" LinkBase="WebhooksContract" />
+    <Compile Include="..\Shared\KafkaContract\*.cs" LinkBase="KafkaContract" />
     <Compile Include="..\Shared\OutsideCallContract\*.cs" LinkBase="OutsideCallContract" />
     <Compile Include="..\Shared\Clock\*.cs" LinkBase="Clock" />
     <Compile Include="..\Shared\ImportedContract\*.cs" LinkBase="ImportedContract" />

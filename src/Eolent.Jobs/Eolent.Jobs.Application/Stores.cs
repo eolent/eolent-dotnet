@@ -63,6 +63,15 @@ public interface IJobRunWriter
     /// <param name="idempotencyKey">The <c>Idempotency-Key</c> of a run started by a person, kept with the run so that a repeated host request finds it.</param>
     void AddRun(JobRun run, string? idempotencyKey = null);
 
+    /// <summary>Adds an entry of a queued job (no lock: entries do not overlap-block); the unit of work saves it.</summary>
+    void AddEntry(JobRun run);
+
+    /// <summary>Puts the failed entry of that id under <paramref name="tenantKey"/> back in the queue with a new set of attempts, to be saved by the unit of work; false when there is no such failed entry.</summary>
+    Task<bool> RequeueAsync(Guid tenantKey, Guid id, DateTimeOffset now, CancellationToken cancellationToken);
+
+    /// <summary>The same for at most <paramref name="batch"/> entries of <paramref name="job"/> that had failed by <paramref name="failedBy"/>; returns how many.</summary>
+    Task<int> RequeueFailedAsync(string job, Guid tenantKey, DateTimeOffset failedBy, DateTimeOffset now, int batch, CancellationToken cancellationToken);
+
     /// <summary>Pauses or resumes the schedule of a job under a tenant key. Resuming moves the cursor to <paramref name="now"/>, so occurrences that fell while paused are not missed runs.</summary>
     Task SetPausedAsync(string job, Guid tenantKey, bool paused, DateTimeOffset now, CancellationToken cancellationToken);
 }

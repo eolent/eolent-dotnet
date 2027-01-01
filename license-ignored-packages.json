@@ -1,4 +1,5 @@
 [
   "Microsoft.Data.SqlClient.SNI.runtime",
+  "librdkafka.redist",
   "Microsoft.Identity.Client.NativeInterop"
 ]

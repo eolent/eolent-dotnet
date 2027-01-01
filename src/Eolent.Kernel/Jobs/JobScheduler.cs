@@ -51,13 +51,17 @@ public sealed partial class JobScheduler : IAsyncDisposable
     private const int MaxError = 1000;
 
     private readonly JobCatalog _catalog;
-    private readonly IReadOnlyCollection<string> _jobNames;
     private readonly IServiceScopeFactory _scopes;
     private readonly JobsOptions _options;
     private readonly TimeProvider _time;
     private readonly IIdGenerator _ids;
     private readonly ILogger<JobScheduler> _logger;
     private readonly ConcurrentDictionary<Guid, Task> _attempts = new();
+    private readonly ConcurrentDictionary<Guid, byte> _entries = new();
+    private readonly string[] _runJobs;
+    private readonly string[] _queueJobs;
+    private Guid _lastTenant;
+    private bool _entriesWaiting;
     private readonly CancellationTokenSource _stopping = new();
     private int _stopped;
 
@@ -71,7 +75,8 @@ public sealed partial class JobScheduler : IAsyncDisposable
         ArgumentNullException.ThrowIfNull(ids);
         ArgumentNullException.ThrowIfNull(logger);
         _catalog = catalog;
-        _jobNames = [.. catalog.Jobs.Select(static j => j.Name)];
+        _runJobs = [.. catalog.Jobs.Where(static j => !j.IsQueue).Select(static j => j.Name)];
+        _queueJobs = [.. catalog.Jobs.Where(static j => j.IsQueue).Select(static j => j.Name)];
         _scopes = scopes;
         _options = options;
         _time = time;
@@ -120,6 +125,7 @@ public sealed partial class JobScheduler : IAsyncDisposable
         await ScheduleAsync(cancellationToken).ConfigureAwait(false);
         await TakeOverAsync(cancellationToken).ConfigureAwait(false);
         await StartDueAsync(cancellationToken).ConfigureAwait(false);
+        await StartEntriesAsync(cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Waits until the attempts this instance runs now have ended.</summary>
@@ -321,7 +327,7 @@ public sealed partial class JobScheduler : IAsyncDisposable
 
     private async Task StartDueAsync(CancellationToken cancellationToken)
     {
-        var free = _options.MaxConcurrentRuns - _attempts.Count;
+        var free = _options.MaxConcurrentRuns - (_attempts.Count - _entries.Count);
         if (free <= 0)
         {
             return;
@@ -331,61 +337,146 @@ public sealed partial class JobScheduler : IAsyncDisposable
         await using (scope.ConfigureAwait(false))
         {
             var store = scope.ServiceProvider.GetRequiredService<IJobRunStore>();
-            foreach (var run in await store.GetDueAsync(_time.GetUtcNow(), free, _jobNames, cancellationToken).ConfigureAwait(false))
+            foreach (var run in await store.GetDueAsync(_time.GetUtcNow(), free, _runJobs, cancellationToken).ConfigureAwait(false))
             {
-                if (_catalog.Find(run.Job) is not { } job)
-                {
-                    LogUnknownJob(run.Job, run.Id);
-                    continue;
-                }
-
-                // Each attempt is a trace of its own (a root activity, also when no listener samples it), so the run's traceparent finds its logs and spans.
-                var previous = Activity.Current;
-                Activity.Current = null;
-                var activity = Activities.StartActivity("eolent.job " + job.Name, ActivityKind.Internal) ?? new Activity("eolent.job " + job.Name).Start();
-                activity.SetTag("eolent.job", job.Name);
-                activity.SetTag("eolent.job_run", run.Id.ToString());
-                var now = _time.GetUtcNow();
-                bool started;
-                try
-                {
-                    started = await store.StartAttemptAsync(run, _options.InstanceName, now, activity.Id, cancellationToken).ConfigureAwait(false);
-                }
-                catch
-                {
-                    activity.Dispose();
-                    Activity.Current = previous;
-                    throw;
-                }
-
-                if (!started)
-                {
-                    activity.Dispose();
-                    Activity.Current = previous;
-                    continue;
-                }
-
-                var running = run with
-                {
-                    Status = JobRunStatus.Running,
-                    Attempt = run.Attempt + 1,
-                    Owner = _options.InstanceName,
-                    HeartbeatAt = now,
-                    StartedAt = run.StartedAt ?? now,
-                    Traceparent = activity.Id,
-                };
-                var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                var attempt = Task.Run(async () =>
-                {
-                    await gate.Task.ConfigureAwait(false);
-                    await RunAttemptAsync(job, running, activity).ConfigureAwait(false);
-                }, CancellationToken.None);
-                _attempts[run.Id] = attempt;
-                _ = attempt.ContinueWith(_ => _attempts.TryRemove(run.Id, out var _), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
-                Activity.Current = previous;
-                gate.SetResult();
+                await StartAsync(store, run, null, cancellationToken).ConfigureAwait(false);
             }
         }
+    }
+
+    // Entries have a share of their own, and the tenants with waiting entries take turns: the next round starts with the tenant after the last one served, one entry each until the share
+    // is full (spec/jobs.md section 9, fairness).
+    private async Task StartEntriesAsync(CancellationToken cancellationToken)
+    {
+        var free = _options.MaxConcurrentEntries - _entries.Count;
+        if (_queueJobs.Length == 0 || free <= 0)
+        {
+            return;
+        }
+
+        var scope = _scopes.CreateAsyncScope();
+        await using (scope.ConfigureAwait(false))
+        {
+            var services = scope.ServiceProvider;
+            var store = services.GetRequiredService<IJobRunStore>();
+            var waiting = await store.GetDueEntryTenantsAsync(_time.GetUtcNow(), _queueJobs, cancellationToken).ConfigureAwait(false);
+            if (waiting.Count == 0)
+            {
+                return;
+            }
+
+            // Entries of a suspended tenant wait. A boundTenant job's entries are of its bound tenant, which is one of these.
+            var active = (await ActiveTenantsAsync(services, cancellationToken).ConfigureAwait(false)).ToHashSet();
+            var tenants = waiting.Where(active.Contains).Order().ToList();
+            var after = tenants.FindIndex(t => t.CompareTo(_lastTenant) > 0);
+            var queues = new Queue<(Guid Tenant, Queue<JobRun> Entries)>();
+            foreach (var tenant in tenants.Skip(Math.Max(after, 0)).Concat(tenants.Take(Math.Max(after, 0))).Take(free))
+            {
+                var entries = await store.GetDueEntriesAsync(tenant, _time.GetUtcNow(), free, _queueJobs, cancellationToken).ConfigureAwait(false);
+                queues.Enqueue((tenant, new Queue<JobRun>(entries)));
+            }
+
+            // An entry that ends starts the next round only when this one may have left others waiting (the share was full, or another instance took one); otherwise the poll finds new ones.
+            var signal = services.GetService<JobSignal>();
+            var lost = false;
+            while (free > 0 && queues.TryDequeue(out var next))
+            {
+                if (!next.Entries.TryDequeue(out var run))
+                {
+                    continue;
+                }
+
+                if (await StartAsync(store, run, signal, cancellationToken).ConfigureAwait(false))
+                {
+                    free--;
+                    _lastTenant = next.Tenant;
+                }
+                else
+                {
+                    lost = true;
+                }
+
+                queues.Enqueue(next);
+            }
+
+            _entriesWaiting = free == 0 || lost;
+        }
+    }
+
+    // Claims the next attempt of a run and starts it; false when another instance was first or the job is not known here. A signal is given when the attempt of an entry ends, so the
+    // entries that wait are started without waiting for the next poll.
+    private async Task<bool> StartAsync(IJobRunStore store, JobRun run, JobSignal? refill, CancellationToken cancellationToken)
+    {
+        if (_catalog.Find(run.Job) is not { } job)
+        {
+            LogUnknownJob(run.Job, run.Id);
+            return false;
+        }
+
+        // Each attempt is a trace of its own (a root activity, also when no listener samples it), so the run's traceparent finds its logs and spans.
+        var previous = Activity.Current;
+        Activity.Current = null;
+        var activity = Activities.StartActivity("eolent.job " + job.Name, ActivityKind.Internal) ?? new Activity("eolent.job " + job.Name).Start();
+        activity.SetTag("eolent.job", job.Name);
+        activity.SetTag("eolent.job_run", run.Id.ToString());
+        var now = _time.GetUtcNow();
+        bool started;
+        try
+        {
+            started = await store.StartAttemptAsync(run, _options.InstanceName, now, activity.Id, cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            activity.Dispose();
+            Activity.Current = previous;
+            throw;
+        }
+
+        if (!started)
+        {
+            activity.Dispose();
+            Activity.Current = previous;
+            return false;
+        }
+
+        var running = run with
+        {
+            Status = JobRunStatus.Running,
+            Attempt = run.Attempt + 1,
+            Owner = _options.InstanceName,
+            HeartbeatAt = now,
+            StartedAt = run.StartedAt ?? now,
+            Traceparent = activity.Id,
+        };
+        var entry = run.Trigger == JobTrigger.Queue;
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var attempt = Task.Run(async () =>
+        {
+            await gate.Task.ConfigureAwait(false);
+            await RunAttemptAsync(job, running, activity).ConfigureAwait(false);
+        }, CancellationToken.None);
+        _attempts[run.Id] = attempt;
+        if (entry)
+        {
+            _entries[run.Id] = 0;
+        }
+
+        _ = attempt.ContinueWith(
+            _ =>
+            {
+                _entries.TryRemove(run.Id, out var _);
+                _attempts.TryRemove(run.Id, out var _);
+                if (entry && _entriesWaiting)
+                {
+                    refill?.Notify();
+                }
+            },
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+        Activity.Current = previous;
+        gate.SetResult();
+        return true;
     }
 
     private async Task RunAttemptAsync(JobDefinition job, JobRun run, Activity activity)
@@ -406,7 +497,7 @@ public sealed partial class JobScheduler : IAsyncDisposable
                 using (AmbientEventContext.Use(SystemActor(run)))
                 {
                     var instance = (IJob)scope.ServiceProvider.GetRequiredService(_catalog.TypeOf(job.Name));
-                    var context = new JobContext(job.Name, run.Id, run.TenantId, run.ScheduledAt, run.Trigger, run.Attempt, run.MaxAttempts);
+                    var context = new JobContext(job.Name, run.Id, run.TenantId, run.ScheduledAt, run.Trigger, run.Attempt, run.MaxAttempts) { Key = run.Key };
                     await instance.RunAsync(context, linked.Token).ConfigureAwait(false);
                 }
             }

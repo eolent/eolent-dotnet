@@ -11,11 +11,13 @@
     <EmbeddedResource Include="modules\registers.module.json" LogicalName="modules/registers.module.json" />
     <EmbeddedResource Include="modules\notes.module.json" LogicalName="modules/notes.module.json" />
     <EmbeddedResource Include="modules\contracts.module.json" LogicalName="modules/contracts.module.json" />
+    <EmbeddedResource Include="modules\sales.module.json" LogicalName="modules/sales.module.json" />
     <EmbeddedResource Include="i18n\**\*.json" LogicalName="i18n/%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\..\..\src\Eolent.Audit\Eolent.Audit\Eolent.Audit.csproj" />
+    <ProjectReference Include="..\..\..\src\Eolent.Kafka\Eolent.Kafka.csproj" />
     <ProjectReference Include="..\..\..\src\Eolent.Kernel.AspNetCore\Eolent.Kernel.AspNetCore.csproj" />
     <ProjectReference Include="..\..\..\src\Eolent.Kernel.Data.PostgreSql\Eolent.Kernel.Data.PostgreSql.csproj" />
     <ProjectReference Include="..\..\..\src\Eolent.Kernel.Data\Eolent.Kernel.Data.csproj" />

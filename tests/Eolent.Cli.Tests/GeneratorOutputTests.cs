@@ -126,6 +126,8 @@ public sealed class GeneratorOutputTests : IDisposable
 
         Assert.Equal(0, await RunAsync("job", "add", "Supply", "Offers.Refresh", "--cron", "0 * * * *"));
         await AssertFormattedAsync("job add");
+        Assert.Equal(0, await RunAsync("job", "add", "Supply", "Offers.Send", "--queue"));
+        await AssertFormattedAsync("job add --queue");
 
         Assert.Equal(0, await RunAsync("client", "add", "Supply", "Catalog", "--base-address", "https://catalog.example.com", "--auth", "key"));
         await AssertFormattedAsync("client add");

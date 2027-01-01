@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
 using Eolent.Kernel.Data;
@@ -114,7 +115,22 @@ public sealed class EfJobRunStore : IJobRunStore
         ArgumentNullException.ThrowIfNull(jobs);
         var names = jobs.ToList();
         var rows = await Runs.AsNoTracking()
-            .Where(r => (r.Status == JobRunStatus.Queued || r.Status == JobRunStatus.RetryWaiting) && r.NextAttemptAt <= now && names.Contains(r.Job))
+            .Where(r => (r.Status == JobRunStatus.Queued || r.Status == JobRunStatus.RetryWaiting) && r.Trigger != JobTrigger.Queue && r.NextAttemptAt <= now && names.Contains(r.Job))
+            .OrderBy(static r => r.NextAttemptAt).ThenBy(static r => r.Id)
+            .Take(limit)
+            .ToListAsync(cancellationToken).ConfigureAwait(false);
+        return [.. rows.Select(Run)];
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<Guid>> GetDueEntryTenantsAsync(DateTimeOffset now, IReadOnlyCollection<string> jobs, CancellationToken cancellationToken) =>
+        await DueEntries(now, jobs).Select(static r => r.TenantKey).Distinct().ToListAsync(cancellationToken).ConfigureAwait(false);
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<JobRun>> GetDueEntriesAsync(Guid tenantKey, DateTimeOffset now, int limit, IReadOnlyCollection<string> jobs, CancellationToken cancellationToken)
+    {
+        var rows = await DueEntries(now, jobs)
+            .Where(r => r.TenantKey == tenantKey)
             .OrderBy(static r => r.NextAttemptAt).ThenBy(static r => r.Id)
             .Take(limit)
             .ToListAsync(cancellationToken).ConfigureAwait(false);
@@ -198,7 +214,7 @@ public sealed class EfJobRunStore : IJobRunStore
             {
                 _services.GetRequiredService<IOutbox>().Publish(
                     run.TenantKey == JobTenantKey.Host ? "jobs.host-run.failed" : "jobs.run.failed",
-                    new JobRunFailed(run.Id, run.Job, run.ScheduledAt, run.Attempt, row.Error));
+                    new JobRunFailed(run.Id, run.Job, run.ScheduledAt, run.Attempt, row.Error, row.Key));
             }
 
             try
@@ -213,12 +229,25 @@ public sealed class EfJobRunStore : IJobRunStore
         }
     }
 
+    // The due entries of jobs that are not paused under their tenant key.
+    private IQueryable<JobRunRow> DueEntries(DateTimeOffset now, IReadOnlyCollection<string> jobs)
+    {
+        ArgumentNullException.ThrowIfNull(jobs);
+        var names = jobs.ToList();
+        var paused = _context.Set<JobScheduleRow>().Where(static s => s.Paused);
+        return Runs.AsNoTracking()
+            .Where(r => (r.Status == JobRunStatus.Queued || r.Status == JobRunStatus.RetryWaiting) && r.Trigger == JobTrigger.Queue && r.NextAttemptAt <= now && names.Contains(r.Job)
+                && !paused.Any(s => s.Job == r.Job && s.TenantKey == r.TenantKey));
+    }
+
     internal static JobRunRow Row(JobRun run) => new()
     {
         Id = run.Id,
         Job = run.Job,
         TenantKey = run.TenantKey,
         ScheduledAt = run.ScheduledAt,
+        EntryId = run.Trigger == JobTrigger.Queue ? run.Id : Guid.Empty,
+        Key = run.Key,
         Trigger = run.Trigger,
         StartedByType = run.StartedBy is { } by ? ActorTypes.Name(by.Type) : null,
         StartedById = run.StartedBy?.Id,
@@ -240,6 +269,7 @@ public sealed class EfJobRunStore : IJobRunStore
         Job = row.Job,
         TenantKey = row.TenantKey,
         ScheduledAt = row.ScheduledAt,
+        Key = row.Key,
         Trigger = row.Trigger,
         StartedBy = row.StartedByType is { } type ? new JobStartedBy(ActorTypes.Parse(type), row.StartedById) : null,
         Status = row.Status,
@@ -264,7 +294,8 @@ public sealed class EfJobRunStore : IJobRunStore
 /// <param name="ScheduledAt">The occurrence, or the time the run was asked for.</param>
 /// <param name="Attempt">The last attempt.</param>
 /// <param name="Error">The summary of the last failure.</param>
-public sealed record JobRunFailed(Guid JobRunId, string Job, DateTimeOffset ScheduledAt, int Attempt, string? Error);
+/// <param name="Key">For an entry of a queued job, its key (spec/jobs.md section 9); left out otherwise.</param>
+public sealed record JobRunFailed(Guid JobRunId, string Job, DateTimeOffset ScheduledAt, int Attempt, string? Error, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Key = null);
 
 internal static class ActorTypes
 {

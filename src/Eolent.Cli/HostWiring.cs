@@ -225,6 +225,34 @@ internal static class HostWiring
         return AddUsing(InsertStatement(code, "modules.AddModule(new FilesModule(builder.Configuration));", ModulesAnchor, "modules.AddModule("), "Eolent.Files.Api");
     }
 
+    /// <summary>The line of the template's Dockerfile that installs what the host's image needs.</summary>
+    public const string AlpinePackages = "RUN apk add --no-cache krb5-libs";
+
+    /// <summary>Puts the Kafka module into a host of the template.</summary>
+    public static string AddKafka(string code)
+    {
+        ArgumentNullException.ThrowIfNull(code);
+        return AddUsing(InsertStatement(code, "modules.AddModule(new KafkaModule(builder.Configuration));", ModulesAnchor, "modules.AddModule("), "Eolent.Kafka");
+    }
+
+    /// <summary>Installs the SASL library of the Kafka client in the image, after <see cref="AlpinePackages"/>.</summary>
+    public static string AddKafkaImagePackage(string dockerfile)
+    {
+        ArgumentNullException.ThrowIfNull(dockerfile);
+        const string Line = "RUN apk add --no-cache libsasl";
+        if (dockerfile.Contains(Line, StringComparison.Ordinal))
+        {
+            return dockerfile;
+        }
+
+        var lines = dockerfile.Split('\n').ToList();
+        var after = lines.FindIndex(static l => l.StartsWith(AlpinePackages, StringComparison.Ordinal));
+        var newline = dockerfile.Contains("\r\n", StringComparison.Ordinal) ? "\r" : string.Empty;
+        lines.Insert(after + 1, "# The native library of the Kafka client (Eolent.Kafka) loads the Cyrus SASL library." + newline);
+        lines.Insert(after + 2, Line + newline);
+        return string.Join('\n', lines);
+    }
+
     /// <summary>
     /// Puts the jobs module into a host of the template: <c>modules.AddModule(new JobsModule());</c>, <c>builder.Services.AddEolentJobs();</c> after the outbox, <c>app.MapEolentJobs();</c> and the usings.
     /// </summary>
