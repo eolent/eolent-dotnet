@@ -2,8 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using Eolent.Kernel.Errors;
+using Eolent.Kernel.Persistence;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
@@ -21,6 +25,21 @@ public enum ListFilterType
 
     /// <summary>An RFC 3339 timestamp.</summary>
     Timestamp,
+
+    /// <summary><c>true</c> or <c>false</c>.</summary>
+    Boolean,
+
+    /// <summary>A whole number of 32 bits.</summary>
+    WholeNumber,
+
+    /// <summary>A whole number of 64 bits.</summary>
+    LargeWholeNumber,
+
+    /// <summary>A decimal number with a point.</summary>
+    Number,
+
+    /// <summary>A date, <c>yyyy-MM-dd</c>.</summary>
+    Date,
 }
 
 /// <summary>A property a list operation can filter by (spec/api-conventions.md section 5).</summary>
@@ -80,6 +99,20 @@ public sealed class ListRequest
     /// <summary>Whether the response includes <c>totalCount</c>.</summary>
     public bool IncludeTotal { get; init; }
 
+    /// <summary>The texts of an equality filter, or null when the request has none.</summary>
+    public IReadOnlyCollection<string>? TextsOf(string name)
+        => Equal.TryGetValue(name, out var values) ? [.. values.Cast<string>()] : null;
+
+    /// <summary>The values and bounds of a filter of a number, a date, an instant or a yes-or-no property, or null when the request has none.</summary>
+    public ValueFilter<T>? ValuesOf<T>(string name)
+        where T : struct
+    {
+        IReadOnlyCollection<T>? any = Equal.TryGetValue(name, out var values) ? [.. values.Cast<T>()] : null;
+        var ranges = Ranges.Where(r => r.Property == name).ToList();
+        T? Bound(string op) => ranges.LastOrDefault(r => r.Operator == op) is { } range ? (T)range.Value : null;
+        return any is null && ranges.Count == 0 ? null : new ValueFilter<T>(any, Bound("gte"), Bound("gt"), Bound("lte"), Bound("lt"));
+    }
+
     /// <summary>What a cursor is bound to: the order, the filters and the search. A cursor issued for one of these is not accepted under another.</summary>
     public string CursorScope
         => string.Join('|', [
@@ -102,6 +135,8 @@ public static class ListQueryParser
     private const int MaxSortKeys = 4;
     private const int MaxFilterValues = 100;
     private const int MaxValueLength = 200;
+    // A cursor holds a position of up to 500 characters of text; written as JSON, encrypted and in base64 that is under this.
+    private const int MaxCursorLength = 6000;
     private static readonly string[] RangeOperators = ["gte", "gt", "lte", "lt"];
 
     /// <summary>Parses the query string of <paramref name="request"/> against <paramref name="spec"/>.</summary>
@@ -137,7 +172,7 @@ public static class ListQueryParser
         }
 
         var cursor = query.TryGetValue("cursor", out var cursorText) && cursorText.ToString() is { Length: > 0 } c ? c : null;
-        if (cursor is { Length: > 2000 })
+        if (cursor is { Length: > MaxCursorLength })
         {
             problems.Add(ValidationItem.InvalidParameter("cursor"));
             cursor = null;
@@ -252,6 +287,11 @@ public static class ListQueryParser
     {
         ListFilterType.Uuid => Guid.TryParse(value, out var id) ? id : null,
         ListFilterType.Timestamp => DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var at) ? at : null,
+        ListFilterType.Boolean => bool.TryParse(value, out var yes) ? yes : null,
+        ListFilterType.WholeNumber => int.TryParse(value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var whole) ? whole : null,
+        ListFilterType.LargeWholeNumber => long.TryParse(value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var large) ? large : null,
+        ListFilterType.Number => decimal.TryParse(value, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var number) ? number : null,
+        ListFilterType.Date => DateOnly.TryParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day) ? day : null,
         _ => value,
     };
 }
@@ -264,6 +304,9 @@ public sealed class ListCursorCodec
 {
     /// <summary>How long a cursor can be used.</summary>
     public static readonly TimeSpan Lifetime = TimeSpan.FromHours(1);
+
+    // A position may hold a text the list is sorted by; written as UTF-8 and not as \uXXXX it stays short. The payload is encrypted, never put into a page.
+    private static readonly JsonSerializerOptions Json = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     private readonly IDataProtectionProvider _provider;
 
@@ -280,7 +323,7 @@ public sealed class ListCursorCodec
         ArgumentException.ThrowIfNullOrEmpty(purpose);
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(position);
-        var json = JsonSerializer.Serialize(new Payload(request.CursorScope, position));
+        var json = JsonSerializer.Serialize(new Payload(Digest(request), position), Json);
         return Protector(purpose).Protect(json, Lifetime);
     }
 
@@ -294,12 +337,12 @@ public sealed class ListCursorCodec
         try
         {
             var payload = JsonSerializer.Deserialize<Payload>(Protector(purpose).Unprotect(cursor));
-            if (payload is { Position: not null } && payload.Scope == request.CursorScope)
+            if (payload is { Position: not null } && payload.Scope == Digest(request))
             {
                 return payload.Position;
             }
         }
-        catch (System.Security.Cryptography.CryptographicException)
+        catch (CryptographicException)
         {
             // Not a cursor of ours, changed, or expired: all the same answer.
         }
@@ -310,6 +353,9 @@ public sealed class ListCursorCodec
 
         throw new EolentValidationException([ValidationItem.InvalidParameter("cursor")]);
     }
+
+    // The scope goes into the cursor as its digest: a cursor stays short however many values the filters have.
+    private static string Digest(ListRequest request) => Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(request.CursorScope)));
 
     private ITimeLimitedDataProtector Protector(string purpose) => _provider.CreateProtector("Eolent.ListCursor", purpose).ToTimeLimitedDataProtector();
 

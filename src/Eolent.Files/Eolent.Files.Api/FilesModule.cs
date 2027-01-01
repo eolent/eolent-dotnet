@@ -8,6 +8,7 @@ using Eolent.Files.Contracts;
 using Eolent.Files.Infrastructure;
 using Eolent.Kernel.Audit;
 using Eolent.Kernel.Data;
+using Eolent.Kernel.Loading;
 using Eolent.Kernel.Manifests;
 using Eolent.Kernel.Modules;
 using Microsoft.AspNetCore.Hosting;
@@ -88,6 +89,7 @@ public sealed class FilesModule : EolentModule
         }
 
         services.TryAddScoped<IRecordFiles, EfRecordFiles>();
+        services.TryAddScoped<ILoadFiles, LoadFiles>();
         services.TryAddEnumerable(ServiceDescriptor.Scoped<IDeletionHandler, FilesOfDeletedRecords>());
         services.TryAddSingleton<FileCleanup>();
 

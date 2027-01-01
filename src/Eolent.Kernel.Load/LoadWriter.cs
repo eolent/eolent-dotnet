@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
@@ -19,7 +20,19 @@ public sealed record LoadRecord(Guid Id, string LegacyId)
 
     internal IReadOnlySet<string> MayMark { get; init; } = new HashSet<string>();
 
+    internal IReadOnlySet<string> Entities { get; init; } = new HashSet<string>();
+
+    internal IReadOnlySet<string> MayLeaveOut { get; init; } = new HashSet<string>();
+
     internal IReadOnlyList<(string Rule, string Field)> Marks => _marks;
+
+    internal IReadOnlySet<string> Erased { get; init; } = new HashSet<string>();
+
+    /// <summary>
+    /// Whether the reference of <paramref name="field"/> names a record that was erased here, and was resolved to what the erasure left behind (<see cref="LoadWriter.ResolvesErased"/>, spec/load.md section 9.3).
+    /// </summary>
+    /// <param name="field">The field of the request.</param>
+    public bool RefersToErased(string field) => Erased.Contains(field);
 
     /// <summary>
     /// Says that the record breaks <paramref name="rule"/> and is written all the same (spec/load.md section 5.2). Only a rule that the writer names in <see cref="LoadWriter.MayMark"/> can be passed: for any other
@@ -37,6 +50,25 @@ public sealed record LoadRecord(Guid Id, string LegacyId)
 
         _marks.Add((rule, field ?? string.Empty));
     }
+
+    /// <summary>
+    /// Leaves the row out: nothing is written, the row is counted as left out and listed with <paramref name="code"/>, and a later run asks again (spec/load.md section 5.4). For an old row for which there is nothing to write.
+    /// It does not return. Only a code that the writer names in <see cref="LoadWriter.MayLeaveOut"/>, in a create, leaves the row out: else the row is rejected with that code.
+    /// </summary>
+    /// <param name="code">A code of the writer's module.</param>
+    [DoesNotReturn]
+    public void LeaveOut(string code)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(code);
+        throw new LoadRowException(code) { LeftOut = MayLeaveOut.Contains(code) };
+    }
+
+    /// <summary>
+    /// Whether the mapping of this load fills <paramref name="entity"/>. A writer asks it where what is true of its record depends on what else the old system gives: an invoice of a source without payments is not known to be
+    /// unpaid.
+    /// </summary>
+    /// <param name="entity">The entity as a mapping names it, <c>Module.Entity</c>.</param>
+    public bool Loads(string entity) => Entities.Contains(entity);
 
     /// <summary>Names the record by its new id only: the legacy identifier can hold personal data.</summary>
     public override string ToString() => Id.ToString();
@@ -64,6 +96,17 @@ public abstract class LoadWriter
     /// </summary>
     public IReadOnlyList<string> MayMark { get; init; } = [];
 
+    /// <summary>The codes of its module by which this writer's create may leave a row out (<see cref="LoadRecord.LeaveOut"/>).</summary>
+    public IReadOnlyList<string> MayLeaveOut { get; init; } = [];
+
+    /// <summary>
+    /// The reference fields of an issued document that resolve to what an erasure left of the record they name (spec/load.md section 9.3): the document exists as one issued before the erasure does. Any other reference to an erased record rejects the row.
+    /// </summary>
+    public IReadOnlyList<string> ResolvesErased { get; init; } = [];
+
+    /// <summary>Unique values that the module checks in its code and the application's model does not say. The unique indexes of the model need no rule here.</summary>
+    public IReadOnlyList<LoadUniqueRule> Unique { get; init; } = [];
+
     /// <summary>For a module that fills a read model from its events: builds it, after the module's entities are loaded (spec/load.md section 6).</summary>
     public Func<IServiceProvider, CancellationToken, Task>? Rebuild { get; init; }
 
@@ -89,7 +132,7 @@ public abstract class LoadWriter
     internal abstract Task<Guid> CreateAsync(IServiceProvider services, object request, LoadRecord record, CancellationToken cancellationToken);
 }
 
-/// <summary>A module without a loading operation is loaded by its ordinary create (spec/load.md section 5.3).</summary>
+/// <summary>A module without a loading operation is loaded by its ordinary create (spec/load.md section 5.4).</summary>
 /// <typeparam name="TRequest">The body of the create request; a mapping names its properties.</typeparam>
 public sealed class LoadWriter<TRequest> : LoadWriter
     where TRequest : class

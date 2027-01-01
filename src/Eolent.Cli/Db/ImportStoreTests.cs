@@ -36,7 +36,7 @@ internal static class ImportStoreTests
             using System.Threading.Tasks;
             using Eolent.Kernel.Data;
             using Eolent.Kernel.Data.{{provider}};
-            using Eolent.Kernel.Modules;
+            using Eolent.Kernel.Modules;{{(module.Entities.Any(static e => ImportListCode.RecordUsings(e).Any()) ? "\nusing Eolent.Kernel.Persistence;" : "")}}
             using Eolent.Kernel.Tenants;
             using Eolent.Kernel.Testing.Data.{{provider}};{{string.Concat(installed.Select(m => $"\nusing {prefix}.{m}.Api;"))}}
             using {{p}}.Api;
@@ -243,17 +243,85 @@ internal static class ImportStoreTests
         return column.Length is 1 ? number : "v" + number;
     }
 
+    // Every order and every filter of the list runs on the database: paged one by one, and asked for what the first record holds.
+    private static string ListTests(GenEntity entity)
+    {
+        var name = entity.Name;
+        var tests = new StringBuilder();
+        foreach (var sort in entity.Sorts)
+        {
+            tests.Append($$"""
+
+
+                    [Theory]
+                    [InlineData(true)]
+                    [InlineData(false)]
+                    public Task {{name}}_list_is_paged_in_the_order_of_{{sort.Name}}(bool ascending) => InTenantAsync(Bound, async services =>
+                    {
+                        var store = services.GetRequiredService<I{{name}}Store>();
+                        var filter = new {{name}}Filter(SortBy: {{Literal(sort.Wire)}}, Ascending: ascending);
+                        var ids = new HashSet<Guid>();
+                        {{name}}Position? after = null;
+                        do
+                        {
+                            var page = (await store.ListAsync(1, after, filter, CancellationToken.None))!;
+                            Assert.True(ids.Add(page.Items.Single().Id));
+                            after = page.Next;
+                        }
+                        while (after is not null);
+
+                        Assert.Equal({{Rows}}, ids.Count);
+                    });
+                """);
+        }
+
+        foreach (var filtered in entity.Filters)
+        {
+            var property = filtered.Property;
+            var coded = filtered.Reference is null && property.Column.Source.Codes is not null;
+            var asked = filtered.Reference is not null || coded || property.Type is "string" or "Guid"
+                ? "[value]"
+                : property.Column.AsText ? "new ValueFilter<long>([long.Parse(value, System.Globalization.CultureInfo.InvariantCulture)])"
+                : property.Type == "DateTimeOffset" ? "new ValueFilter<DateTimeOffset>(null, value, null, value)" : $"new ValueFilter<{property.Type}>([value])";
+            tests.Append($$"""
+
+
+                    [Fact]
+                    public Task {{name}}_list_is_filtered_by_{{filtered.Name}}() => InTenantAsync(Bound, async services =>
+                    {
+                        var store = services.GetRequiredService<I{{name}}Store>();
+                        var all = (await store.ListAsync(10, null, new {{name}}Filter(), CancellationToken.None))!.Items;
+                        var record = all.First(static r => (object?)r.{{filtered.Name}} is not null);
+                        if (record.{{filtered.Name}} is { } value)
+                        {
+                            var found = (await store.ListAsync(10, null, new {{name}}Filter({{filtered.Name}}: {{asked}}), CancellationToken.None))!.Items;
+                            Assert.Contains(record.Id, found.Select(static r => r.Id));
+                            Assert.All(found, r => Assert.Equal(value, r.{{filtered.Name}}));
+                        }
+                    });
+                """);
+        }
+
+        return tests.ToString();
+    }
+
     private static string EntityTests(GenEntity entity, bool sqlServer)
     {
         var name = entity.Name;
-        var search = entity.Display is { } display
+        // A number that people use is searched by the number itself: the rows below have the keys 1, 2 and so on.
+        var search = entity.Number is not null || entity.Display is not null
             ? $$"""
 
 
-                        var found = (await store.ListAsync(10, null, null, {{Literal(Text(display.Column.Source, 2))}}, CancellationToken.None))!;
+                        var found = (await store.ListAsync(10, null, new {{name}}Filter(SearchText: {{Literal(entity.Number is not null ? "2" : Text(entity.Display!.Column.Source, 2))}}), CancellationToken.None))!;
                         Assert.Single(found.Items);
                 """
             : "";
+        search += string.Concat(entity.Searched.Where(static x => !x.Part.Optional).Select(x => $$"""
+
+
+                        Assert.Contains((await store.ListAsync(10, null, new {{name}}Filter(SearchText: {{Literal(Text(x.Column.Source, 2))}}), CancellationToken.None))!.Items, static r => r.{{x.Name}} == {{Literal(Text(x.Column.Source, 2))}});
+                """));
         var parts = entity.Parts.Count > 1
             ? string.Concat(entity.Properties.Where(x => x.Part.Alias != "root" && x.Nullable).Select(x => $"\n        Assert.NotNull(record.{x.Name});"))
             : "";
@@ -268,7 +336,7 @@ internal static class ImportStoreTests
                     {
                         var store = services.GetRequiredService<I{{name}}Store>();
                         var database = services.GetRequiredService<TestContext>().Database;
-                        var record = (await store.ListAsync(1, null, null, null, CancellationToken.None))!.Items[0];
+                        var record = (await store.ListAsync(1, null, new {{name}}Filter(), CancellationToken.None))!.Items[0];
                 """);
             var seen = "record.Version";
             var step = 0;
@@ -302,13 +370,13 @@ internal static class ImportStoreTests
                     {
                         var store = services.GetRequiredService<I{{name}}Store>();
                         var database = services.GetRequiredService<TestContext>().Database;
-                        var first = (await store.ListAsync(1, null, null, null, CancellationToken.None))!.Items[0];
+                        var first = (await store.ListAsync(1, null, new {{name}}Filter(), CancellationToken.None))!.Items[0];
                         // The fixture has {{Rows}} rows in each table, so nothing has the key of a row 9.
                         await database.ExecuteSqlRawAsync({{Set(9)}});
                         try
                         {
                             Assert.Null((await store.GetAsync(first.Id, CancellationToken.None))!.{{property.Name}});
-                            Assert.Equal({{Rows}}, (await store.ListAsync(10, null, null, null, CancellationToken.None))!.Items.Count);
+                            Assert.Equal({{Rows}}, (await store.ListAsync(10, null, new {{name}}Filter(), CancellationToken.None))!.Items.Count);
                         }
                         finally
                         {
@@ -325,28 +393,28 @@ internal static class ImportStoreTests
                 public Task {{name}}_list_pages_by_a_cursor_in_the_order_of_the_key() => InTenantAsync(Bound, async services =>
                 {
                     var store = services.GetRequiredService<I{{name}}Store>();
-                    var first = (await store.ListAsync(2, null, null, null, CancellationToken.None))!;
+                    var first = (await store.ListAsync(2, null, new {{name}}Filter(), CancellationToken.None))!;
                     Assert.Equal(2, first.Items.Count);
-                    Assert.True(first.HasMore);
-                    var second = (await store.ListAsync(2, first.Items[^1].Id, null, null, CancellationToken.None))!;
-                    Assert.False(second.HasMore);
+                    Assert.NotNull(first.Next);
+                    var second = (await store.ListAsync(2, first.Next, new {{name}}Filter(), CancellationToken.None))!;
+                    Assert.Null(second.Next);
                     Assert.Equal({{Rows}}, first.Items.Concat(second.Items).Select(static r => r.Id).Distinct().Count());
                     var record = (await store.GetAsync(first.Items[0].Id, CancellationToken.None))!;
                     Assert.Equal(first.Items[0].Id, record.Id);{{parts}}{{search}}
-                });{{version}}{{dangling}}
+                });{{ListTests(entity)}}{{version}}{{dangling}}
 
                 [Fact]
                 public async Task {{name}}_is_not_seen_in_another_tenant()
                 {
                     var id = Guid.Empty;
-                    await InTenantAsync(Bound, async services => id = (await services.GetRequiredService<I{{name}}Store>().ListAsync(1, null, null, null, CancellationToken.None))!.Items[0].Id);
+                    await InTenantAsync(Bound, async services => id = (await services.GetRequiredService<I{{name}}Store>().ListAsync(1, null, new {{name}}Filter(), CancellationToken.None))!.Items[0].Id);
 
                     await InTenantAsync(Other, async services =>
                     {
                         var store = services.GetRequiredService<I{{name}}Store>();
-                        Assert.Empty((await store.ListAsync(10, null, null, null, CancellationToken.None))!.Items);
+                        Assert.Empty((await store.ListAsync(10, null, new {{name}}Filter(), CancellationToken.None))!.Items);
                         Assert.Null(await store.GetAsync(id, CancellationToken.None));
-                        Assert.Equal(0, await store.CountAsync(null, null, CancellationToken.None));
+                        Assert.Equal(0, await store.CountAsync(new {{name}}Filter(), CancellationToken.None));
                     });
                 }
             """;

@@ -17,6 +17,11 @@ public sealed class LoadReport
     /// <summary><c>passed</c> or <c>failed</c>.</summary>
     public required string Verdict { get; init; }
 
+    /// <summary>
+    /// What the verdict rests on that the check cannot see: the new data is read in many statements, so it is one state only when nothing was written meanwhile. Every report says it.
+    /// </summary>
+    public string HoldsIf { get; init; } = "The new data was read in many statements: this result holds only if nobody wrote in the application while the check ran.";
+
     /// <summary>Always true: the report names old rows and shows values of records.</summary>
     public bool PersonalData { get; init; } = true;
 
@@ -81,8 +86,11 @@ public sealed class LoadReport
 /// <summary>The old system of a report.</summary>
 public sealed record LoadReportSource(string Name, DateTimeOffset ReadAt);
 
-/// <summary>The counts of one entry; <c>Read</c> is the sum of the others.</summary>
-public sealed record LoadReportCounts(string Entity, string Table, int Read, int Created, int Updated, int Unchanged, int Kept, int Merged, int Rejected, int LeftOut, int Deleted, int Erased);
+/// <summary>
+/// The counts of one entry; <c>Read</c> is the sum of the counts before <c>GoneAbsent</c>. The last two count records that are still here, or that the run deleted, whose old row is gone: not there any more, or
+/// there and left out by the entry.
+/// </summary>
+public sealed record LoadReportCounts(string Entity, string Table, int Read, int Created, int Updated, int Unchanged, int Kept, int Merged, int Rejected, int LeftOut, int Deleted, int Erased, int GoneAbsent, int GoneLeftOut);
 
 /// <summary>
 /// One group of one check. The numbers are decimals written as text; the difference is new minus old. <c>Merged</c> is the part of the difference that comes from merged rows: the old amounts of rows that have no
