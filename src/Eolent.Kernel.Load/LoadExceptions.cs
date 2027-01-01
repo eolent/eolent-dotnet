@@ -67,6 +67,9 @@ internal sealed class LoadRowException(string code, string? field = null) : Exce
 
     public string? Field { get; } = field;
 
+    // The writer left the row out: nothing is wrong with it, there is nothing to write (spec/load.md section 5.4).
+    public bool LeftOut { get; init; }
+
     public const string Invalid = "Eolent.Validation.Invalid";
 
     public const string Required = "Eolent.Validation.Required";

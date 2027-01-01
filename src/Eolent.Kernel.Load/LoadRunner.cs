@@ -479,6 +479,13 @@ public static partial class LoadRunner
 
         private void Reject(PlanEntry entry, LoadEntryResult result, PreparedRow row, LoadRowException rejection)
         {
+            if (rejection.LeftOut)
+            {
+                result.LeftOut++;
+                _listed.Add(new LoadListed(entry.Entity, row.LegacyId!, rejection.Code));
+                return;
+            }
+
             result.Rejected++;
             _rejected.Add(new LoadRejection(entry.Entity, row.LegacyId, rejection.Field, rejection.Code));
             LogRejected(logger, entry.Entity, rejection.Code, rejection.Field, row.LegacyId is null ? null : request.Key.IdOf(request.TenantId, entry.Entity, row.LegacyId));
@@ -665,10 +672,10 @@ public static partial class LoadRunner
         }
 
         // Of the references without a record, those whose old row has a tombstone (spec/load.md section 9.3).
-        private async Task<HashSet<(string Entity, string LegacyKey)>> ErasedAsync(
+        private async Task<Dictionary<(string Entity, string LegacyKey), Guid?>> ErasedAsync(
             EolentDbContext db, IEnumerable<PreparedRow> rows, Dictionary<(string Entity, string LegacyKey), Guid> found, CancellationToken cancellationToken)
         {
-            var erased = new HashSet<(string Entity, string LegacyKey)>();
+            var erased = new Dictionary<(string Entity, string LegacyKey), Guid?>();
             var missing = rows.SelectMany(static r => r.References)
                 .Select(static r => (r.Field.Target!.Entity, r.LegacyId))
                 .Where(r => !found.ContainsKey((r.Entity, LegacyIds.Sha256(r.LegacyId))))
@@ -679,9 +686,13 @@ public static partial class LoadRunner
                 // A merged row is erased with its survivor, also one that has no tombstone of its own.
                 var asked = target.Distinct(StringComparer.Ordinal).ToDictionary(static id => LegacyIds.Sha256(id), id => LegacyIds.Sha256(_into.GetValueOrDefault((entity, id), id)), StringComparer.Ordinal);
                 var keys = asked.Keys.Union(asked.Values, StringComparer.Ordinal).ToList();
-                var there = await db.Set<LoadTombstoneRow>().AsNoTracking().Where(t => t.Entity == entity && keys.Contains(t.LegacyKey)).Select(static t => t.LegacyKey)
-                    .ToListAsync(cancellationToken).ConfigureAwait(false);
-                erased.UnionWith(asked.Where(a => there.Contains(a.Key) || there.Contains(a.Value)).Select(a => (entity, a.Key)));
+                var there = await db.Set<LoadTombstoneRow>().AsNoTracking().Where(t => t.Entity == entity && keys.Contains(t.LegacyKey))
+                    .ToDictionaryAsync(static t => t.LegacyKey, static t => t.RecordId, StringComparer.Ordinal, cancellationToken).ConfigureAwait(false);
+                foreach (var (own, survivor) in asked.Where(a => there.ContainsKey(a.Key) || there.ContainsKey(a.Value)))
+                {
+                    // What the erasure left of the row's own record, or else of its survivor's.
+                    erased[(entity, own)] = there.GetValueOrDefault(own) ?? there.GetValueOrDefault(survivor);
+                }
             }
 
             return erased;
@@ -727,9 +738,14 @@ public static partial class LoadRunner
                     {
                         row.Values[field.Name] = null;
                     }
+                    else if (erased.TryGetValue((field.Target!.Entity, LegacyIds.Sha256(legacyId)), out var left) && left is { } kept && entry.Writer.ResolvesErased.Contains(field.Name, StringComparer.Ordinal))
+                    {
+                        row.Values[field.Name] = kept.ToString("D");
+                        row.Erased.Add(field.Name);
+                    }
                     else
                     {
-                        var code = erased.Contains((field.Target!.Entity, LegacyIds.Sha256(legacyId))) ? LoadRowException.ReferenceErased : LoadRowException.UnknownValue;
+                        var code = erased.ContainsKey((field.Target!.Entity, LegacyIds.Sha256(legacyId))) ? LoadRowException.ReferenceErased : LoadRowException.UnknownValue;
                         missing = new LoadRowException(code, field.Name);
                     }
                 }
@@ -901,7 +917,7 @@ public static partial class LoadRunner
             // Further ids of an update are not those of the create, nor those of another update.
             using var item = load.Item(id, further => request.Key.IdOf(request.TenantId, entry.Entity, legacyId + "\n" + row.Hash, further), exists: true);
             load.Audited = audited;
-            var record = new LoadRecord(id, legacyId) { MayMark = entry.Writer.MayMark.ToHashSet(StringComparer.Ordinal), Entities = _entities };
+            var record = new LoadRecord(id, legacyId) { MayMark = entry.Writer.MayMark.ToHashSet(StringComparer.Ordinal), Entities = _entities, Erased = row.Erased };
             await entry.Writer.UpdateAsync(scope, body, record, cancellationToken).ConfigureAwait(false);
             if (db.ChangeTracker.HasChanges())
             {
@@ -937,7 +953,7 @@ public static partial class LoadRunner
             var id = request.Key.IdOf(request.TenantId, entry.Entity, legacyId);
             var body = Bind(entry, row);
             using var item = load.Item(id, further => request.Key.IdOf(request.TenantId, entry.Entity, legacyId, further));
-            var record = new LoadRecord(id, legacyId) { MayMark = entry.Writer.MayMark.ToHashSet(StringComparer.Ordinal), Entities = _entities };
+            var record = new LoadRecord(id, legacyId) { MayMark = entry.Writer.MayMark.ToHashSet(StringComparer.Ordinal), MayLeaveOut = entry.Writer.MayLeaveOut.ToHashSet(StringComparer.Ordinal), Entities = _entities, Erased = row.Erased };
             var created = await entry.Writer.CreateAsync(scope, body, record, cancellationToken).ConfigureAwait(false);
             if (created != id)
             {

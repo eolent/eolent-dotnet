@@ -363,18 +363,20 @@ public static partial class LoadRunner
                     var db = scope.ServiceProvider.GetRequiredService<EolentDbContext>();
                     var keys = chunk.SelectMany(m => new[] { m.Row.LegacyKey!, LegacyIds.Sha256(_into[(entity, m.Row.LegacyId!)]) }).ToList();
                     var map = await MapAsync(db, entity, keys, cancellationToken).ConfigureAwait(false);
-                    var erased = (await db.Set<LoadTombstoneRow>().AsNoTracking().Where(t => t.Entity == entity && keys.Contains(t.LegacyKey)).Select(static t => t.LegacyKey)
-                        .ToListAsync(cancellationToken).ConfigureAwait(false)).ToHashSet(StringComparer.Ordinal);
+                    // The old rows that were erased, each with the record the erasure left behind.
+                    var erased = await db.Set<LoadTombstoneRow>().AsNoTracking().Where(t => t.Entity == entity && keys.Contains(t.LegacyKey))
+                        .ToDictionaryAsync(static t => t.LegacyKey, static t => t.RecordId, StringComparer.Ordinal, cancellationToken).ConfigureAwait(false);
                     foreach (var (entry, row, result) in chunk)
                     {
                         var survivor = _into[(entity, row.LegacyId!)];
                         var survivorKey = LegacyIds.Sha256(survivor);
-                        if (erased.Contains(row.LegacyKey!) || erased.Contains(survivorKey))
+                        if (erased.ContainsKey(row.LegacyKey!) || erased.ContainsKey(survivorKey))
                         {
                             // A row that is the same as an erased one is erased too.
-                            if (erased.Add(row.LegacyKey!))
+                            var left = erased.GetValueOrDefault(survivorKey);
+                            if (erased.TryAdd(row.LegacyKey!, left))
                             {
-                                db.Add(new LoadTombstoneRow { Entity = entity, LegacyKey = row.LegacyKey! });
+                                db.Add(new LoadTombstoneRow { Entity = entity, LegacyKey = row.LegacyKey!, RecordId = left });
                             }
 
                             result.Erased++;

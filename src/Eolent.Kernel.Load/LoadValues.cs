@@ -21,6 +21,9 @@ internal sealed class PreparedRow
 
     public JsonObject Values { get; } = [];
 
+    // The reference fields that were resolved through a tombstone, to what an erasure left behind.
+    public HashSet<string> Erased { get; } = new(StringComparer.Ordinal);
+
     // The legacy identifier each reference field points to; the new id is looked up in the map.
     public List<(PlanField Field, string LegacyId)> References { get; } = [];
 

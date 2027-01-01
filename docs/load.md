@@ -31,6 +31,8 @@ A load goes the same way as a create: one private method of the service does bot
 
 An entity that was generated before has no loading operation. It is loaded by its create, which refuses every row that breaks a rule, and a changed old row is listed as `not-updatable`. To give it one, run `entity add` with the same definition in a scratch folder and copy the parts over; `legacyId` needs a migration.
 
+A writer can also leave a row out, for an old row for which there is nothing to write: its create calls `LoadRecord.LeaveOut(code)` with a code that the writer names in `LoadWriter.MayLeaveOut`. Nothing is written, the row counts as left out, the report lists it with the code, and the next run asks again.
+
 A `--server` field that the mapping leaves out stays as a create would write it.
 
 `legacyId` is compared exactly on both databases: keys that differ only in case are two records. A generated `LegacyId` says so with `HasExactText()`, which gives the column a binary collation on SQL Server. One thing remains on SQL Server: two keys that differ only in spaces at their end count as one, and the second row is rejected as a duplicate.
