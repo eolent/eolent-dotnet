@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Eolent.Kernel.Authorization;
+using Eolent.Kernel.Jobs;
 using Eolent.Kernel.Manifests;
 using Eolent.Kernel.Modules;
 using Eolent.Kernel.Tenants;
@@ -85,6 +86,11 @@ public sealed class AuthorizationPipelineTests
         public Task WriteAsync(IReadOnlyList<Eolent.Kernel.Events.EventEnvelope> envelopes, CancellationToken cancellationToken) => Task.CompletedTask;
     }
 
+    private sealed class BoundTo(Guid tenant) : IBoundTenantProvider
+    {
+        public Guid? BoundTenantOf(string moduleName) => tenant;
+    }
+
     private sealed class Stores
     {
         public InMemoryGrantStore Grants { get; } = new();
@@ -101,7 +107,26 @@ public sealed class AuthorizationPipelineTests
             => throw new Eolent.Kernel.Errors.EolentUnavailableException("The permission service did not answer.", new InvalidOperationException("down"));
     }
 
-    private static async Task<(IHost Host, Stores Stores)> StartAsync(bool scopeSourceDown = false)
+    /// <summary>A module whose rows belong to one tenant of the deployment (hub ADR 0017).</summary>
+    private sealed class Depot : IEolentModule
+    {
+        private const string Manifest = """
+            { "manifestVersion": "0.2", "name": "depot", "version": "0.1.0",
+              "permissions": [ { "name": "Depot.Items" }, { "name": "Depot.Items.Create", "parent": "Depot.Items" } ],
+              "entities": [ { "name": "Item", "tenancy": "boundTenant" } ],
+              "operations": [
+                { "operationId": "depotItemsList", "method": "GET", "path": "/api/v1/items", "permission": "Depot.Items", "entity": "Item" },
+                { "operationId": "depotItemsCreate", "method": "POST", "path": "/api/v1/items", "permission": "Depot.Items.Create", "entity": "Item" } ] }
+            """;
+
+        public ModuleManifest LoadManifest(ManifestOptions options) => ManifestLoader.Load(Manifest, "depot", options);
+
+        public void ConfigureServices(IServiceCollection services)
+        {
+        }
+    }
+
+    private static async Task<(IHost Host, Stores Stores)> StartAsync(bool scopeSourceDown = false, Guid? depotTenant = null)
     {
         var stores = new Stores();
         var host = new HostBuilder().ConfigureWebHost(web => web
@@ -110,7 +135,19 @@ public sealed class AuthorizationPipelineTests
             {
                 services.AddLogging();
                 services.AddRouting();
-                services.AddEolent(b => b.AddModule(new Tenants()).AddModule(new Module()));
+                services.AddEolent(b =>
+                {
+                    b.AddModule(new Tenants()).AddModule(new Module());
+                    if (depotTenant is not null)
+                    {
+                        b.AddModule(new Depot());
+                    }
+                });
+                if (depotTenant is { } bound)
+                {
+                    services.AddSingleton<IBoundTenantProvider>(new BoundTo(bound));
+                }
+
                 services.AddEolentTenancy();
                 services.AddEolentAuthorization();
                 services.AddEolentPermissionTenantSwitch();
@@ -316,6 +353,26 @@ public sealed class AuthorizationPipelineTests
             Assert.Equal(["Shop.Orders", "Shop.Orders.Read"], body.GetProperty("permissions").EnumerateArray().Select(static p => p.GetString()));
             Assert.False(body.GetProperty("features").GetProperty("Shop.Premium").GetBoolean());
             Assert.Equal(9, body.GetProperty("features").GetProperty("Shop.Limit").GetInt32());
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task The_access_endpoint_leaves_out_the_create_of_a_bound_tenant_entity_outside_its_tenant(bool inBoundTenant)
+    {
+        var tenant = inBoundTenant ? TenantA : TenantB;
+        var (host, stores) = await StartAsync(depotTenant: TenantA);
+        using (host)
+        {
+            stores.Grants.Set(Admin, tenant, isTenantAdministrator: true);
+
+            var (response, body) = await Get(host, "/api/v1/me/access", AsUser(Admin, tenant));
+
+            Assert.Equal(200, (int)response.StatusCode);
+            var permissions = body.GetProperty("permissions").EnumerateArray().Select(static p => p.GetString()).ToList();
+            Assert.Contains("Depot.Items", permissions);
+            Assert.Equal(inBoundTenant, permissions.Contains("Depot.Items.Create"));
         }
     }
 
