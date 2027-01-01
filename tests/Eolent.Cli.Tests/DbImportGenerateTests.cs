@@ -659,6 +659,8 @@ public sealed class DbImportGenerateTests : IDisposable
         Assert.Equal("int", number.GetProperty("type").GetString());
         var store = File.ReadAllText(Path.Combine(folder, "Acme.Shop.Infrastructure", "CategoryStore.cs"));
         Assert.Contains("rows.Where(x => x.Root.Key == number)", store, StringComparison.Ordinal);
+        // Only the number as it is written out finds the record: not 007, +7 or -0.
+        Assert.Contains("asked.ToString(CultureInfo.InvariantCulture) == written ? asked : null", store, StringComparison.Ordinal);
         Assert.Contains("x.Number.ToString(CultureInfo.InvariantCulture)", store, StringComparison.Ordinal);
         Assert.DoesNotContain("Number", File.ReadAllText(Path.Combine(folder, "Acme.Shop.Application", "CategoryInput.cs")), StringComparison.Ordinal);
         using var product = JsonDocument.Parse(File.ReadAllText(Path.Combine(folder, "entities", "Product.json")));

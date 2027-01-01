@@ -255,9 +255,9 @@ internal static class ImportListCode
 
                         if (!string.IsNullOrEmpty(filter.SearchText))
                         {
-                            // People use the key as a number: q is that number, as it is written.
+                            // People use the key as a number: q is that number, as it is written (not 007, +7 or -0).
                             var written = filter.SearchText.Trim();
-                            {{clr}}? number = !written.StartsWith('+') && {{clr}}.TryParse(written, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var asked) ? asked : null;
+                            {{clr}}? number = {{clr}}.TryParse(written, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var asked) && asked.ToString(CultureInfo.InvariantCulture) == written ? asked : null;
                 {{lower}}#pragma warning disable CA1304, CA1311, CA1862
                             rows = rows.Where(x => x.Root.Key == number{{text}});
                 #pragma warning restore CA1304, CA1311, CA1862
