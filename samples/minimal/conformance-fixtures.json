@@ -59,6 +59,11 @@
       "subject": "0192f000-0000-7000-8000-0000000000a2"
     }
   },
+  "workQueue": {
+    "job": "Widgets.Jobs.Queue",
+    "addPath": "/conformance/queue",
+    "maxAttempts": 3
+  },
   "jobs": {
     "succeeds": "Widgets.Jobs.Touch",
     "slow": "Widgets.Jobs.Slow",
@@ -300,6 +305,7 @@
       "idempotency",
       "groups",
       "jobs",
+      "workQueue",
       "secretSettings",
       "incomingWebhooks",
       "webhooks",

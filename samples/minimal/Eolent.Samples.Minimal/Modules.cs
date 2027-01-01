@@ -36,6 +36,7 @@ internal sealed class WidgetsModule : EolentModule
         services.AddEolentJob<TouchJob>("Widgets.Jobs.Touch");
         services.AddEolentJob<SlowJob>("Widgets.Jobs.Slow");
         services.AddEolentJob<FailJob>("Widgets.Jobs.Fail");
+        services.AddEolentJob<QueueJob>(QueueConformance.Job);
         services.AddEolentJob<NothingJob>("Widgets.Jobs.Restricted");
         services.AddEolentJob<NothingJob>("Widgets.Jobs.HostTouch");
         services.AddEolentJob<DailyJob>("Widgets.Jobs.Daily");

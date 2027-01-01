@@ -171,8 +171,43 @@ public sealed class JobAddTests : IDisposable
         Assert.DoesNotContain(manifest.RootElement.GetProperty("permissions").EnumerateArray(), static p => p.GetProperty("name").GetString()!.Contains("Jobs", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task A_queued_job_gets_its_entry_class_manifest_entry_and_run_permission()
+    {
+        Assert.Equal(0, await RunAsync("job", "add", "Rates", "Erp.Send", "--queue"));
+
+        var job = File.ReadAllText(Module("Acme.Rates.Application/ErpSendJob.cs"));
+        Assert.Contains("public sealed class ErpSendJob : IJob", job, StringComparison.Ordinal);
+        Assert.Contains("context.Key", job, StringComparison.Ordinal);
+        Assert.Contains("HandleAsync(key, cancellationToken)", job, StringComparison.Ordinal);
+        Assert.DoesNotContain("ItemsAsync", job, StringComparison.Ordinal);
+        Assert.Contains("services.AddEolentJob<ErpSendJob>(ErpSendJob.Name);", File.ReadAllText(Module("Acme.Rates.Api/RatesModule.cs")), StringComparison.Ordinal);
+        using var manifest = JsonDocument.Parse(File.ReadAllText(Module("Acme.Rates.Api/module.json")));
+        var entry = Assert.Single(manifest.RootElement.GetProperty("jobs").EnumerateArray());
+        Assert.Equal(["name", "tenancy", "queue", "runPermission"], entry.EnumerateObject().Select(static p => p.Name).ToArray());
+        Assert.Equal("perTenant", entry.GetProperty("tenancy").GetString());
+        Assert.True(entry.GetProperty("queue").GetBoolean());
+        Assert.Equal("Rates.Jobs.Run", entry.GetProperty("runPermission").GetString());
+        Assert.Contains("entries.Add(ErpSendJob.Name, key)", _output.ToString(), StringComparison.Ordinal);
+        Assert.Contains("actions/retry-failed", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_queued_job_and_a_job_of_the_same_name_do_not_replace_each_other()
+    {
+        Assert.Equal(0, await RunAsync("job", "add", "Rates", "Erp.Send"));
+        var before = File.ReadAllText(Module("Acme.Rates.Api/module.json"));
+
+        Assert.Equal(1, await RunAsync("job", "add", "Rates", "Erp.Send", "--queue"));
+
+        Assert.Equal(before, File.ReadAllText(Module("Acme.Rates.Api/module.json")));
+    }
+
     [Theory]
     [InlineData("cnb.load")]
+    [InlineData("Cnb.Load", "--queue", "--tenancy", "host")]
+    [InlineData("Cnb.Load", "--queue", "--cron", "0 3 * * *")]
+    [InlineData("Cnb.Load", "--queue", "--no-run-permission")]
     [InlineData("Cnb..Load")]
     [InlineData("Cnb.Load", "--tenancy", "everywhere")]
     [InlineData("Cnb.Load", "--cron", "0 0 L * *")]

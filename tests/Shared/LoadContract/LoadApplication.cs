@@ -353,6 +353,9 @@ internal static class SalesWriters
         new EfJobRunWriter(db).AddRun(
             new JobRun { Id = Guid.CreateVersion7(), Job = "sales.jobs." + request.Code, TenantKey = services.GetRequiredService<ITenantContext>().RequireTenantId(), ScheduledAt = DateTimeOffset.UtcNow, Trigger = JobTrigger.Code, Status = JobRunStatus.Queued, MaxAttempts = 1, NextAttemptAt = DateTimeOffset.UtcNow },
             idempotencyKey: null);
+        // An entry of a queued job, as IJobEntries.Add writes it (spec/jobs.md section 9).
+        new EfJobRunWriter(db).AddEntry(
+            new JobRun { Id = Guid.CreateVersion7(), Job = "sales.jobs.queue", TenantKey = services.GetRequiredService<ITenantContext>().RequireTenantId(), Key = request.Code, ScheduledAt = DateTimeOffset.UtcNow, Trigger = JobTrigger.Queue, Status = JobRunStatus.Queued, MaxAttempts = 1, NextAttemptAt = DateTimeOffset.UtcNow });
         if (switches.QueueDirectly)
         {
             db.Outbox.Add(new OutboxRow { Id = Guid.CreateVersion7(), Type = "sales.customer.created", Json = "{}", CreatedAt = DateTimeOffset.UtcNow, DueAt = DateTimeOffset.UtcNow });

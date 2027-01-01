@@ -132,6 +132,7 @@ if (bench)
 IncomingHooks.Map(app);
 InboundMailHooks.Map(app);
 MailConformance.Map(app, app.Environment);
+QueueConformance.Map(app, app.Environment);
 app.MapEolentOpenApi(options => options.Title = "Eolent minimal sample");
 
 // `dotnet run -- --manifests=check` fails when a module's manifest does not list exactly the operations its endpoints declare; `--manifests=update` rewrites the manifests from the code (decision MF1).
