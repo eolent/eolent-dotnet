@@ -457,6 +457,17 @@ public sealed class LoadAddTests : IDisposable
     }
 
     [Fact]
+    public async Task A_source_and_a_table_with_long_names_get_an_alias()
+    {
+        Write("import/Sales.import.json", Report);
+
+        Assert.Equal(0, await RunAsync("load", "add", "--source", "the-old-application-of-company"));
+
+        using var mapping = JsonDocument.Parse(Read("load/mapping.json"));
+        Assert.All(mapping.RootElement.GetProperty("entities").EnumerateArray(), static e => Assert.Equal("ord", e.GetProperty("alias").GetString()));
+    }
+
+    [Fact]
     public async Task A_reference_goes_to_the_table_of_its_own_report_when_another_report_has_one_of_the_name()
     {
         Write("import/Sales.import.json", Report);

@@ -878,7 +878,7 @@ internal static partial class LoadAdd
 
                 if (target is null && matches.Count == 0 && addOns?.FirstOrDefault(a => a.Entities.Any(e => Plain(e) == Plain(entity.Name))) is { } addOn)
                 {
-                    gaps.Add($"table {table.Table}: {addOn.Name}.{addOn.Entities.First(e => Plain(e) == Plain(entity.Name))} is written by the {addOn.Name} add-on: add its entry to load/mapping.json by hand.");
+                    gaps.Add($"table {table.Table}: {addOn.Name}.{addOn.Entities.First(e => Plain(e) == Plain(entity.Name))} is written by the {addOn.Name} add-on: add its entry to load/mapping.json by hand, with a count or a sum in \"checks\": load check compares only what a check names.");
                     continue;
                 }
 
@@ -998,6 +998,7 @@ internal static partial class LoadAdd
         }
 
         var ordered = Order(entries, out var later);
+        var aliases = Aliases(source, ordered);
         var json = new JsonObject { ["mappingVersion"] = "1", ["source"] = source, ["timeZone"] = "UTC" };
         gaps.Add("timeZone: \"UTC\" is assumed; set the zone that the old system's times without a zone are in.");
         if (secrets.Count > 0)
@@ -1014,6 +1015,11 @@ internal static partial class LoadAdd
                 ["key"] = new JsonArray(e.Key),
                 ["fields"] = new JsonObject(e.Fields.Select(static f => KeyValuePair.Create(f.Field.Wire, (JsonNode?)f.Rule))),
             };
+            if (aliases.TryGetValue(e, out var alias))
+            {
+                entry.Insert(2, "alias", alias);
+            }
+
             if (later.TryGetValue(e, out var names))
             {
                 entry["later"] = new JsonArray([.. names.Select(static n => (JsonNode)JsonValue.Create(n))]);
@@ -1056,6 +1062,32 @@ internal static partial class LoadAdd
             ["target"] = new JsonObject { ["entity"] = e.Target.Full, ["field"] = field },
         };
     }
+
+    // The legacy identifiers of an entry start with "<source>:<table>:", and the load refuses a start over 35 characters (spec/load.md section 9.1): a longer one gets a short alias, made from the name of the
+    // entity. Two entries of one entity get two names.
+    private static Dictionary<Entry, string> Aliases(string source, IReadOnlyList<Entry> entries)
+    {
+        var room = LegacyPrefixLength - source.Length - 2;
+        var aliases = new Dictionary<Entry, string>();
+        var taken = new HashSet<(string, string)>(entries.Where(e => e.Table.Table.Length <= room).Select(static e => (e.Target.Full, e.Table.Table)));
+        foreach (var entry in entries.Where(e => e.Table.Table.Length > room))
+        {
+            var name = entry.Target.Name.ToLowerInvariant();
+            var alias = name[..Math.Min(name.Length, room)];
+            for (var number = 2; !taken.Add((entry.Target.Full, alias)); number++)
+            {
+                var suffix = number.ToString(CultureInfo.InvariantCulture);
+                alias = name[..Math.Min(name.Length, room - suffix.Length)] + suffix;
+            }
+
+            aliases[entry] = alias;
+        }
+
+        return aliases;
+    }
+
+    // LegacyIds.MaxPrefixLength of Eolent.Kernel.Load, which the CLI does not reference.
+    private const int LegacyPrefixLength = 35;
 
     // The entity that a referred table becomes. A reference names the module when another one imported the table; else the table is
     // of this report, and only a table that the report does not list at all is looked for in the others, where one alone has it.
