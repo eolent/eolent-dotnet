@@ -678,12 +678,21 @@ internal static class ImportGenerator
         var definition = new EntityDefinition(entity.Name, entity.Plural, fields, Delete: entity.Deletable, Create: entity.Writable, Update: entity.Writable);
         return new GenFile($"entities/{entity.Name}.json", WebDefinition.Text(module.Name, definition, targets, imported: true, createdAt: entity.Created is not null,
             // The screens put a section of these records under a record they refer to, which filters the list by that reference.
-            listFilters: entity.References.All(r => entity.Filters.Any(f => f.Reference == r)),
+            listFilters: FiltersByReferences(entity) && !ShownByItsParts(module, entity),
             sameRecordAs: SameRecordAs(module, entity),
             // The screens would otherwise pick a text field of their own, also one that may be empty.
             display: entity.Display?.Wire ?? "id",
             columns: entity.Columns));
     }
+
+    private static bool FiltersByReferences(GenEntity entity) => entity.References.All(r => entity.Filters.Any(f => f.Reference == r));
+
+    // Every row of the entity over the root alone is also a record of an entity over a part, whose section under a referred
+    // record shows it: a section of its own would list the same records again.
+    private static bool ShownByItsParts(GenModule module, GenEntity entity)
+        => entity.Source.RootOnly && entity.References.Count > 0 && module.Report.Table(entity.Source.Root)!.RowsWithoutPart == 0
+            && module.Entities.Any(other => other != entity && other.Root == entity.Root && FiltersByReferences(other)
+                && entity.References.All(r => other.References.Any(x => x.Property.Column == r.Property.Column)));
 
     // The referred entities whose records include these under the same id: the same first table, and no table that these may lack. A sales order is the sale it is, so the lines of the sale are its lines.
     private static List<string> SameRecordAs(GenModule module, GenEntity entity)
