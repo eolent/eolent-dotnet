@@ -5,3 +5,6 @@ N:Dapper
 N:OpenIddict
 # Outgoing calls go through a client interface that Infrastructure implements; the failure kinds are in Eolent.Kernel.Outgoing.
 N:Eolent.Kernel.Http
+# The driver and the tenant collections belong to Infrastructure.
+N:MongoDB
+N:Eolent.MongoDb
