@@ -76,9 +76,18 @@ public sealed partial class CliApp
         }
 
         KafkaLicence(session, root);
-        KafkaImage(session, root);
-        KafkaDevelopment(session, root, folder);
+        if (session.Failed)
+        {
+            return null;
+        }
 
+        KafkaImage(session, root);
+        if (session.Failed)
+        {
+            return null;
+        }
+
+        KafkaDevelopment(session, root, folder);
         if (session.Failed)
         {
             return null;
