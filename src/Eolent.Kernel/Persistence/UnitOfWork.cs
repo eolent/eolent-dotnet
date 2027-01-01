@@ -165,6 +165,11 @@ public abstract class UnitOfWorkBase : IUnitOfWork
     /// </summary>
     protected virtual IReadOnlyList<EventEnvelope> ChangeEvents() => [];
 
+    /// <summary>
+    /// Those of the events of <see cref="ChangeEvents"/> that hold a value the save computes (the audit entry of a numbered record): built after the numbers are taken. Asked for after <see cref="ChangeEvents"/>.
+    /// </summary>
+    protected virtual IReadOnlyList<DeferredEvent> DeferredChangeEvents() => [];
+
     /// <summary>Called when a commit failed at any point, after its events were dropped; a store clears state that it set up for the save.</summary>
     protected virtual void AfterCommitFailed()
     {
@@ -249,7 +254,7 @@ public abstract class UnitOfWorkBase : IUnitOfWork
                     messages.Add(OutboxMessage.For(envelope, Now));
                 }
 
-                deferred = [.. _outbox.Deferred];
+                deferred = [.. _outbox.Deferred, .. DeferredChangeEvents()];
             }
             else if (LoadScope.Current!.Audited)
             {
@@ -258,6 +263,8 @@ public abstract class UnitOfWorkBase : IUnitOfWork
                 {
                     messages.Add(OutboxMessage.For(envelope, Now));
                 }
+
+                deferred = [.. DeferredChangeEvents()];
             }
 
             await SaveAsync(messages, deferred, cancellationToken).ConfigureAwait(false);

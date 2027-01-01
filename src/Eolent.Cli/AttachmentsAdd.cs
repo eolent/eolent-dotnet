@@ -110,7 +110,10 @@ public sealed partial class CliApp
         var route = ApiRoute.Read(text, entity, plural);
         var owner = new FilesOwner(prefix, module, entity, plural, route, text.Contains($"MapDelete(\"/api/v1/{route.Segment}/{{", StringComparison.Ordinal), text.Contains("MapSoftDeleteActions(", StringComparison.Ordinal));
         WriteApiTestSupport(session, root, moduleFolder, prefix, module, new EntityDefinition(entity, plural, []));
-        owner = owner with { RowKey = RowKey(moduleFolder, ns, entity) };
+        // A numbered entity's row gets a number of its own, unless the unique index read below is the number's and gives it one already.
+        var number = EntityDefinition.NumberPropertyOf(moduleFolder, ns, entity);
+        var rowKey = RowKey(moduleFolder, ns, entity);
+        owner = owner with { RowKey = (number is null || rowKey.StartsWith(number + " = ", StringComparison.Ordinal) ? string.Empty : EntityDefinition.NumberAssignment(number)) + rowKey };
         var wired = AddAttachments(session, root, moduleFolder, owner);
         if (session.Failed)
         {
