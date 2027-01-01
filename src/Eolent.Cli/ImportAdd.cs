@@ -120,7 +120,7 @@ public sealed partial class CliApp
                     (module, entity) = (m.GetString(), e.GetString());
                 }
             }
-            catch (JsonException)
+            catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException)
             {
                 // Not an entity definition that can be read: eolent-web screens says so when it is asked for.
             }
