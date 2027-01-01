@@ -8,6 +8,7 @@ using Eolent.Kernel.Domain;
 using Eolent.Kernel.Errors;
 using Eolent.Kernel.Events;
 using Eolent.Kernel.Idempotency;
+using Eolent.Kernel.Loading;
 using Eolent.Kernel.Outbox;
 using Eolent.Kernel.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -192,10 +193,10 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase, IBatchWithoutSavepo
         return await ExecuteOwnedAsync(work, System.Data.IsolationLevel.Serializable, cancellationToken).ConfigureAwait(false);
     }
 
-    // A constraint or a trigger of the other application that is checked at the commit (PostgreSQL, deferred) speaks of the rows this transaction wrote to its tables, which the context still tracks.
+    // A constraint or a trigger of the other application that is checked at the commit (PostgreSQL, deferred) speaks of the rows this transaction wrote to its tables, deleted ones included.
     private Exception? RefusedAtCommit(System.Data.Common.DbException exception)
     {
-        if (!_context.ChangeTracker.Entries().Any(static e => e.Metadata.FindAnnotation(BoundTenantModelExtensions.Module) is not null))
+        if (!_context.WroteImported)
         {
             return null;
         }
@@ -246,6 +247,7 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase, IBatchWithoutSavepo
             var transaction = await _context.Database.BeginTransactionAsync(isolation, cancellationToken).ConfigureAwait(false);
             await using (transaction.ConfigureAwait(false))
             {
+                _context.WroteImported = false;
                 var result = await work(cancellationToken).ConfigureAwait(false);
                 try
                 {
@@ -337,7 +339,7 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase, IBatchWithoutSavepo
                     kept = keep(answer);
                     if (kept)
                     {
-                        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+                        await CommitBatchAsync(transaction, cancellationToken).ConfigureAwait(false);
                         _idempotency?.ForgetTakenClaims();
                     }
                     else
@@ -370,6 +372,19 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase, IBatchWithoutSavepo
         }
 
         return result;
+    }
+
+    // Under CommitOnce a commit that failed without the database saying no is not repeated, neither by the execution strategy nor by the caller.
+    private static async Task CommitBatchAsync(IDbContextTransaction transaction, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (CommitOnce.IsOn && exception is not OperationCanceledException && !RefusedCommits.Is(exception))
+        {
+            throw new CommitUnknownException(exception);
+        }
     }
 
     private sealed class Batch(EfUnitOfWork<TContext> unit, IDbContextTransaction transaction) : IUnitOfWorkBatch

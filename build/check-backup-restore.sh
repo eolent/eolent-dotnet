@@ -7,8 +7,9 @@
 #    the backup INCOMPLETE, the drill FAIL and the restore refuse;
 #  - restore.sh refuses without the confirmation, and after the database volume AND the key ring volume are DELETED it restores the dump and the key ring into the new empty database, runs the migrations and starts the host: the host is ready again and the tenant
 #    that Tenants:Bootstrap created has the id and the slug it had before, and the table that was written to during the backup has the rows the manifest recorded.
-# Usage: build/check-backup-restore.sh   (from the repository root, after `dotnet build Eolent.sln -c Release`; needs Docker with compose)
+# Usage: build/check-backup-restore.sh   (from the repository root; it builds Release first; needs Docker with compose)
 set -euo pipefail
+"$(dirname "$0")/build-release.sh"
 
 root="$(pwd)"
 work="$(mktemp -d)"

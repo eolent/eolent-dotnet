@@ -141,23 +141,28 @@ internal sealed class SqlServerSchemaReader(DbConnection connection, string sche
     private async Task ReadConstraintsAsync(Dictionary<string, DbTable> tables, CancellationToken cancellationToken)
     {
         var keys = await QueryAsync(
-            "SELECT t.name, i.name, i.is_primary_key, c.name, i.is_disabled, i.has_filter FROM sys.indexes i JOIN sys.tables t ON t.object_id = i.object_id "
+            "SELECT t.name, i.name, i.is_primary_key, c.name, i.is_disabled, i.has_filter, i.is_unique FROM sys.indexes i JOIN sys.tables t ON t.object_id = i.object_id "
             + "JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id AND ic.key_ordinal > 0 JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id "
-            + InSchema + " AND i.is_unique = 1 ORDER BY t.name, i.name, ic.key_ordinal",
-            r => (Table: r.GetString(0), Index: r.GetString(1), Primary: r.GetBoolean(2), Column: r.GetString(3), Disabled: r.GetBoolean(4), Filtered: r.GetBoolean(5)),
+            + InSchema + " ORDER BY t.name, i.name, ic.key_ordinal",
+            r => (Table: r.GetString(0), Index: r.GetString(1), Primary: r.GetBoolean(2), Column: r.GetString(3), Disabled: r.GetBoolean(4), Filtered: r.GetBoolean(5), Unique: r.GetBoolean(6)),
             cancellationToken).ConfigureAwait(false);
-        foreach (var index in keys.GroupBy(k => (k.Table, k.Index, k.Primary, k.Disabled, k.Filtered)))
+        foreach (var index in keys.GroupBy(k => (k.Table, k.Index, k.Primary, k.Disabled, k.Filtered, k.Unique)))
         {
             if (!tables.TryGetValue(index.Key.Table, out var table) || (index.Key.Filtered && !index.Key.Primary))
             {
                 continue;
             }
 
+            if (!index.Key.Disabled)
+            {
+                table.LeadingColumns.Add(index.First().Column);
+            }
+
             if (index.Key.Primary)
             {
                 table.PrimaryKey.AddRange(index.Select(k => k.Column));
             }
-            else
+            else if (index.Key.Unique)
             {
                 table.Uniques.Add(new DbUnique(index.Key.Index, [.. index.Select(k => k.Column)], !index.Key.Disabled));
             }

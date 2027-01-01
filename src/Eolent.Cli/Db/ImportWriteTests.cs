@@ -128,7 +128,7 @@ internal static class ImportWriteTests
                 var reference = entity.References.First(r => r.Property == field.Property);
                 var store = (reference.Module is null ? "" : $"global::{prefix}.{reference.Module}.Application.") + $"I{reference.Entity}Store";
                 var variable = "to" + field.Name;
-                references.Add($"var {variable} = (await services.GetRequiredService<{store}>().ListAsync(1, null, null, null, CancellationToken.None))!.Items[0].Id;");
+                references.Add($"var {variable} = (await services.GetRequiredService<{store}>().ListAsync(1, null, new(), CancellationToken.None))!.Items[0].Id;");
                 value = variable;
             }
             else if (field == chooser)
@@ -215,6 +215,48 @@ internal static class ImportWriteTests
                         await transaction.CommitAsync();
                         await RefusedAsync(412, () => change);
                     }
+                """);
+        }
+
+        if (entity.Deletable)
+        {
+            // The rows of the record in the tables the record that the tests make has: all are there, then none is.
+            var rows = entity.Parts.Where(static part => !part.Optional || part.Alias == "o1")
+                .Select(part => $"SELECT COUNT(*) AS {Quote("Value", sqlServer)} FROM {Table(part.Table)}").ToList();
+            text.Append($$"""
+
+
+                    [Fact]
+                    public async Task {{name}}_is_deleted_with_all_its_rows_and_only_at_the_version_that_was_read()
+                    {
+                        string[] tables =
+                        [
+                            {{string.Join("\n            ", rows.Select(s => Literal(s) + ","))}}
+                        ];
+                        var before = new List<int>();
+                        foreach (var table in tables)
+                        {
+                            before.Add(await CountAsync(table));
+                        }
+
+                        var made = await Create{{name}}Async();
+                        await RefusedAsync(412, () => Delete{{name}}Async(made.Id, static _ => throw EolentException.PreconditionFailed()));
+                        Assert.NotNull(await Read{{name}}Async(made.Id));
+                        await Delete{{name}}Async(made.Id, static _ => { });
+                        Assert.Null(await Read{{name}}Async(made.Id));
+                        for (var i = 0; i < tables.Length; i++)
+                        {
+                            Assert.Equal(before[i], await CountAsync(tables[i]));
+                        }
+
+                        await RefusedAsync(404, () => Delete{{name}}Async(made.Id, static _ => { }));
+                    }
+
+                    private Task<bool> Delete{{name}}Async(Guid id, Action<{{name}}> precondition) => InTenantAsync(async services =>
+                    {
+                        await services.GetRequiredService<I{{name}}Writer>().DeleteAsync(id, precondition, CancellationToken.None);
+                        return true;
+                    });
                 """);
         }
 

@@ -7,6 +7,9 @@ using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Eolent.Kernel.Load;
+using Eolent.Kernel.Loading;
+using Eolent.Kernel.Persistence;
+using Eolent.Kernel.Tenants;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -41,7 +44,7 @@ public abstract partial class LoadContract
     }
 
     private Task<LoadReport> CheckAsync(Host host, string mapping = Checked, string? accepted = null, string? folder = null)
-        => LoadRunner.CheckAsync(host.Services, new LoadCheckRequest { Mapping = LoadMapping.Parse(mapping), Source = new FolderLoadSource(_folder), TenantId = TenantA, Accepted = accepted, ReportFolder = folder, ApplicationVersion = "1.2.3" });
+        => LoadRunner.CheckAsync(host.Services, new LoadCheckRequest { Mapping = LoadMapping.Parse(mapping), Source = new FolderLoadSource(_folder), TenantId = TenantA, Accepted = accepted, ReportFolder = folder ?? Path.Combine(_folder, "checked"), ApplicationVersion = "1.2.3" });
 
     private static Task CloseAsync(Host host, string mapping = Checked, bool confirm = true)
         => LoadRunner.CloseAsync(host.Services, new LoadCloseRequest { Mapping = LoadMapping.Parse(mapping), TenantId = TenantA, Confirm = _ => Task.FromResult(confirm) });
@@ -115,6 +118,82 @@ public abstract partial class LoadContract
     }
 
     [Fact]
+    public async Task A_check_that_writes_no_report_does_not_count_as_passed()
+    {
+        await using var host = await HostAsync();
+        Write("clients", Clients());
+        Write("bills", Bills());
+        await RunAsync(host, mapping: Checked);
+
+        var report = await LoadRunner.CheckAsync(host.Services, new LoadCheckRequest { Mapping = LoadMapping.Parse(Checked), Source = new FolderLoadSource(_folder), TenantId = TenantA });
+
+        Assert.Equal("passed", report.Verdict);
+        Assert.Contains("no check", (await Assert.ThrowsAsync<LoadRefusedException>(() => CloseAsync(host))).Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_erasure_takes_a_passed_check_away()
+    {
+        await using var host = await HostAsync();
+        Write("clients", Clients());
+        Write("bills", Bills());
+        await RunAsync(host, mapping: Checked);
+        Assert.Equal("passed", (await CheckAsync(host)).Verdict);
+
+        using (AmbientTenantContext.Use(TenantA))
+        {
+            await using var scope = host.Services.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<ILoadErasure>().ForgetAsync("Sales.Invoice", Key.IdOf(TenantA, "Sales.Invoice", "oldshop:bills:1"), default);
+            await scope.ServiceProvider.GetRequiredService<IUnitOfWork>().CommitAsync(default);
+        }
+
+        Assert.Contains("did not pass", (await Assert.ThrowsAsync<LoadRefusedException>(() => CloseAsync(host))).Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_check_that_writes_no_report_leaves_an_earlier_pass_if_it_passes_and_takes_it_away_if_it_fails()
+    {
+        await using var host = await HostAsync();
+        Write("clients", Clients());
+        Write("bills", Bills());
+        await RunAsync(host, mapping: Checked);
+        Task<LoadReport> Unwritten(string mapping) => LoadRunner.CheckAsync(host.Services, new LoadCheckRequest { Mapping = LoadMapping.Parse(mapping), Source = new FolderLoadSource(_folder), TenantId = TenantA });
+        Assert.Equal("passed", (await CheckAsync(host)).Verdict);
+
+        // A failed one takes the pass away, although it wrote nothing.
+        var bills = Bills();
+        bills.RemoveAt(0);
+        Write("bills", bills);
+        Assert.Equal("failed", (await Unwritten(Checked)).Verdict);
+        Assert.Contains("did not pass", (await Assert.ThrowsAsync<LoadRefusedException>(() => CloseAsync(host))).Message, StringComparison.Ordinal);
+
+        Write("bills", Bills());
+        Assert.Equal("passed", (await CheckAsync(host)).Verdict);
+        // A passed one records nothing: close still goes by the check before, and by its mapping.
+        Assert.Equal("passed", (await Unwritten(Checked + " ")).Verdict);
+        Assert.Contains("mapping", (await Assert.ThrowsAsync<LoadRefusedException>(() => CloseAsync(host, Checked + " "))).Message, StringComparison.Ordinal);
+        await CloseAsync(host);
+    }
+
+    [Fact]
+    public async Task A_check_whose_report_cannot_be_written_does_not_count_as_passed()
+    {
+        await using var host = await HostAsync();
+        Write("clients", Clients());
+        Write("bills", Bills());
+        await RunAsync(host, mapping: Checked);
+        // A file where the folder of the report would be.
+        var taken = Path.Combine(_folder, "taken");
+        await File.WriteAllTextAsync(taken, "x");
+
+        await Assert.ThrowsAnyAsync<Exception>(() => CheckAsync(host, folder: taken));
+        Assert.Contains("did not pass", (await Assert.ThrowsAsync<LoadRefusedException>(() => CloseAsync(host))).Message, StringComparison.Ordinal);
+
+        Assert.Equal("passed", (await CheckAsync(host, folder: Path.Combine(_folder, "report"))).Verdict);
+        await CloseAsync(host);
+    }
+
+    [Fact]
     public async Task A_mapping_made_wrong_on_purpose_fails_the_check_with_the_sum_that_shows_it()
     {
         await using var host = await HostAsync();
@@ -169,8 +248,20 @@ public abstract partial class LoadContract
         Assert.Equal("failed", report.Verdict);
         Assert.Equal("oldshop:bills:2", Assert.Single(report.Rejected).LegacyId);
         Assert.Equal("oldshop:clients:1", Assert.Single(report.Conflicts).LegacyId);
-        var accepted = await CheckAsync(host, mapping, Acceptance(new { entity = "Sales.Invoice", legacyId = "oldshop:bills:2", reason = "typed again by hand" },
-            new { entity = "Sales.Customer", legacyId = "oldshop:clients:1", reason = "ours is right" }));
+        var code = report.Rejected[0].Code;
+        var conflict = new { entity = "Sales.Customer", legacyId = "oldshop:clients:1", reason = "ours is right" };
+
+        // A rejected row is accepted only by a line with the code of its rejection.
+        var without = await CheckAsync(host, mapping, Acceptance(new { entity = "Sales.Invoice", legacyId = "oldshop:bills:2", reason = "typed again by hand" }, conflict));
+        var other = await CheckAsync(host, mapping, Acceptance(new { entity = "Sales.Invoice", legacyId = "oldshop:bills:2", code = code + ".Other", reason = "typed again by hand" }, conflict));
+        foreach (var refused in new[] { without, other })
+        {
+            Assert.Equal("failed", refused.Verdict);
+            Assert.False(Assert.Single(refused.Rejected).Accepted);
+            Assert.Equal("oldshop:bills:2", Assert.Single(refused.Listed, static l => l.Code == "unused-acceptance").LegacyId);
+        }
+
+        var accepted = await CheckAsync(host, mapping, Acceptance(new { entity = "Sales.Invoice", legacyId = "oldshop:bills:2", code, reason = "typed again by hand" }, conflict));
         Assert.Equal("passed", accepted.Verdict);
         Assert.True(Assert.Single(accepted.Rejected).Accepted);
     }
@@ -228,6 +319,48 @@ public abstract partial class LoadContract
         Assert.Contains("Stored balance north 10 12.5 2.5 False", Differences(report));
         Assert.Equal("passed", (await CheckAsync(host, accepted: Acceptance(new { check = "Stored balance", group = "north", difference = "2.5", reason = "rounding of the old system" },
             new { check = "Billed per month", group = "2024-03", difference = "-3378.75", reason = "unused" }))).Verdict);
+    }
+
+    [Fact]
+    public async Task A_new_value_of_a_sum_that_is_not_a_number_is_counted_apart_and_not_as_zero_alone()
+    {
+        await using var host = await HostAsync();
+        Write("clients", Clients(1));
+        Write("bills", [OneBill()]);
+        await RunAsync(host, mapping: Checked);
+        var text = Checked.Replace("""
+            "columns": ["net", "tax"], "target": { "entity": "Sales.Invoice", "field": "total" }
+            """.Trim(), """
+            "columns": ["id"], "target": { "entity": "Sales.Invoice", "field": "number" }
+            """.Trim(), StringComparison.Ordinal);
+
+        // Without "by" the report names no group, so the second line is the count of the unreadable values.
+        Assert.Equal(["Amounts billed  1 0 -1 False", "Amounts billed  0 1 1 False"], Differences(await CheckAsync(host, text)).Where(static line => line.StartsWith("Amounts billed ", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task A_check_that_records_nothing_takes_a_pass_away_when_it_fails()
+    {
+        await using var host = await HostAsync();
+        Write("clients", Clients());
+        Write("bills", Bills());
+        await RunAsync(host, mapping: Checked);
+        Assert.Equal("passed", (await CheckAsync(host)).Verdict);
+
+        Write("bills", Bills()[..^1]);
+        var dry = await LoadRunner.CheckAsync(host.Services, new LoadCheckRequest { Mapping = LoadMapping.Parse(Checked), Source = new FolderLoadSource(_folder), TenantId = TenantA, Record = false });
+        Assert.Equal("failed", dry.Verdict);
+
+        var refused = await Assert.ThrowsAsync<LoadRefusedException>(() => CloseAsync(host));
+        Assert.Contains("did not pass", refused.Message, StringComparison.Ordinal);
+        await File.WriteAllTextAsync(Path.Combine(_folder, "mapping.json"), Checked);
+        var (_, said) = await CommandAsync(host, args: ["check", "--dry-run"]);
+        Assert.Contains("a pass of an earlier check no longer counts", said, StringComparison.Ordinal);
+
+        // A recorded check that passes records a pass again.
+        Write("bills", Bills());
+        Assert.Equal("passed", (await CheckAsync(host)).Verdict);
+        await CloseAsync(host);
     }
 
     [Fact]

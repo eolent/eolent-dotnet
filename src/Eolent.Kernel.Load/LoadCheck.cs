@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Eolent.Kernel.Data;
@@ -29,13 +30,13 @@ public sealed class LoadCheckRequest
     /// <summary>The text of <c>load/accepted.json</c>: the differences a person has accepted, each with its reason. Null when there is no such file.</summary>
     public string? Accepted { get; init; }
 
-    /// <summary>The folder that gets <c>report.html</c> and <c>report.json</c>; null writes no file. The files hold personal data.</summary>
+    /// <summary>The folder that gets <c>report.html</c> and <c>report.json</c>; null writes no file, and then a pass is not recorded, so it does not count for a close. The files hold personal data.</summary>
     public string? ReportFolder { get; init; }
 
     /// <summary>The version of the application, for the report; the version of the load program when not given.</summary>
     public string? ApplicationVersion { get; init; }
 
-    /// <summary>False leaves nothing behind: the database does not learn of this check, so it does not count for a close.</summary>
+    /// <summary>False records no pass: the check does not count for a close. One that fails still takes an earlier pass away.</summary>
     public bool Record { get; init; } = true;
 }
 
@@ -64,7 +65,7 @@ public static partial class LoadRunner
 
     /// <summary>
     /// Compares the old data with the new (spec/load.md section 12) and gives the report. There is no tolerance: the check passes only when every difference of every check, every rejected row and every conflict of the
-    /// last run is zero or has its line among the accepted ones. It writes no record.
+    /// last run is zero or has its line among the accepted ones. It records a pass, which closing needs, only with <c>Record</c> set; a failure takes a pass away with or without it.
     /// </summary>
     /// <exception cref="LoadRefusedException">The mapping does not fit, no run has finished, or the accepted differences cannot be read.</exception>
     /// <exception cref="LoadFailedException">The check stopped.</exception>
@@ -87,18 +88,14 @@ public static partial class LoadRunner
             async prepared =>
             {
                 var report = await CompareAsync(services, request, prepared.Plan, prepared.Accepted, cancellationToken).ConfigureAwait(false);
-                if (request.ReportFolder is { } folder)
-                {
-                    LoadFiles.MakeFolder(folder);
-                    LoadFiles.Write(Path.Combine(folder, "report.json"), report.ToJson());
-                    LoadFiles.Write(Path.Combine(folder, "report.html"), LoadReportHtml.Write(report));
-                }
-
                 LogChecked(logger, report.Verdict);
                 return report;
             },
             cancellationToken).ConfigureAwait(false);
     }
+
+    // How many records, or ids, one question to the map is about.
+    private const int Page = 10_000;
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Check of the load: {Verdict}")]
     private static partial void LogChecked(ILogger logger, string verdict);
@@ -119,11 +116,10 @@ public static partial class LoadRunner
             var outcome = LoadOutcome.Parse(stored);
             var lines = await db.Set<LoadLineRow>().AsNoTracking().Where(l => l.Source == source).OrderBy(static l => l.Number).ToListAsync(cancellationToken).ConfigureAwait(false);
             var entities = plan.Entries.Select(static e => e.Entity).Distinct(StringComparer.Ordinal).ToList();
-            var map = new Dictionary<string, List<LoadMapRow>>(StringComparer.Ordinal);
-            foreach (var entity in entities)
-            {
-                map[entity] = await db.Set<LoadMapRow>().AsNoTracking().Where(r => r.Entity == entity).ToListAsync(cancellationToken).ConfigureAwait(false);
-            }
+            // The map is as large as the load: it is never read as a whole. What is asked of it goes page by page, over a context of its own, while the records stream.
+            var lookupScope = services.CreateAsyncScope();
+            await using var disposal = lookupScope.ConfigureAwait(false);
+            var lookup = lookupScope.ServiceProvider.GetRequiredService<EolentDbContext>();
 
             var snapshot = await request.Source.OpenAsync(cancellationToken).ConfigureAwait(false);
             await using (snapshot.ConfigureAwait(false))
@@ -132,7 +128,7 @@ public static partial class LoadRunner
                 var unloaded = new Dictionary<string, int>(StringComparer.Ordinal);
                 foreach (var check in request.Mapping.Checks)
                 {
-                    var (groups, others) = await SumAsync(snapshot, db, plan, request.Mapping, check, map[check.Target.Entity], cancellationToken).ConfigureAwait(false);
+                    var (groups, others) = await SumAsync(snapshot, db, lookup, plan, request.Mapping, check, cancellationToken).ConfigureAwait(false);
                     unloaded[check.Target.Entity] = others;
                     sums.AddRange(groups.Select(g => accepted.Judge(check.Id, check.By is null ? null : g.Group, g.Source, g.Target, check.Expected, -g.Merged)));
                 }
@@ -149,9 +145,25 @@ public static partial class LoadRunner
                 var rejected = lines.Where(static l => l.Kind == "rejected").Select(l => accepted.Judge(l.Entity, l.LegacyId, l.Field.Length == 0 ? null : l.Field, l.Code)).ToList();
                 var conflicts = lines.Where(static l => l.Kind == "conflict").Select(l => accepted.Judge(l.Entity, l.LegacyId)).ToList();
                 var prefix = source + ":";
-                var mine = map.Values.SelectMany(static r => r).Where(r => r.LegacyId.StartsWith(prefix, StringComparison.Ordinal)).ToList();
-                var byRecord = mine.Where(static r => r.State != "merged").GroupBy(static r => (r.Entity, r.NewId)).ToDictionary(static g => g.Key, static g => g.Min(r => r.LegacyId)!);
                 var marks = await db.Set<LoadMarkRow>().AsNoTracking().ToListAsync(cancellationToken).ConfigureAwait(false);
+                var merged = (await lookup.Set<LoadMapRow>().AsNoTracking().Where(r => entities.Contains(r.Entity) && r.State == "merged")
+                        .Select(static r => new { r.Entity, r.LegacyId, r.NewId }).ToListAsync(cancellationToken).ConfigureAwait(false))
+                    .Where(r => r.LegacyId.StartsWith(prefix, StringComparison.Ordinal)).ToList();
+                // The legacy id of each record that the report names: a marked one, or one that rows were merged into.
+                var byRecord = new Dictionary<(string Entity, Guid Id), string>();
+                foreach (var page in marks.Select(static m => m.RecordId).Concat(merged.Select(static r => r.NewId)).Distinct().Chunk(Page))
+                {
+                    foreach (var row in await lookup.Set<LoadMapRow>().AsNoTracking().Where(r => page.Contains(r.NewId) && r.State != "merged")
+                        .Select(static r => new { r.Entity, r.LegacyId, r.NewId }).ToListAsync(cancellationToken).ConfigureAwait(false))
+                    {
+                        if (row.LegacyId.StartsWith(prefix, StringComparison.Ordinal) && entities.Contains(row.Entity)
+                            && (!byRecord.TryGetValue((row.Entity, row.NewId), out var first) || string.CompareOrdinal(row.LegacyId, first) < 0))
+                        {
+                            byRecord[(row.Entity, row.NewId)] = row.LegacyId;
+                        }
+                    }
+                }
+
                 var passed = sums.All(static s => s.Accepted || s.Difference == "0") && rejected.All(static r => r.Accepted) && conflicts.All(static c => c.Accepted);
 
                 var report = new LoadReport
@@ -163,27 +175,44 @@ public static partial class LoadRunner
                     CheckedMappingFingerprint = outcome.Mapping == request.Mapping.Fingerprint ? null : request.Mapping.Fingerprint,
                     Source = new LoadReportSource(source, outcome.ReadAt),
                     SourceUserCanWrite = outcome.SourceUserCanWrite,
-                    Counts = [.. outcome.Counts.Select(static c => new LoadReportCounts(c.Entity, c.Table, c.Read, c.Created, c.Updated, c.Unchanged, c.Kept, c.Merged, c.Rejected, c.LeftOut, c.Deleted, c.Erased))],
+                    Counts = [.. outcome.Counts.Select(static c => new LoadReportCounts(c.Entity, c.Table, c.Read, c.Created, c.Updated, c.Unchanged, c.Kept, c.Merged, c.Rejected, c.LeftOut, c.Deleted, c.Erased, c.GoneAbsent, c.GoneLeftOut))],
                     Sums = sums,
                     Rejected = rejected,
                     Marked = [.. marks.Where(m => byRecord.ContainsKey((m.Entity, m.RecordId))).Select(m => new LoadReportMark(m.Entity, byRecord[(m.Entity, m.RecordId)], m.RecordId, m.Field, m.Code))
                         .OrderBy(static m => m.LegacyId, StringComparer.Ordinal).ThenBy(static m => m.Code, StringComparer.Ordinal).ThenBy(static m => m.Field, StringComparer.Ordinal)],
-                    Merged = [.. mine.Where(static r => r.State == "merged").OrderBy(static r => r.LegacyId, StringComparer.Ordinal)
+                    Merged = [.. merged.OrderBy(static r => r.LegacyId, StringComparer.Ordinal)
                         .Select(r => new LoadReportMerged(r.Entity, r.LegacyId, byRecord.GetValueOrDefault((r.Entity, r.NewId), string.Empty)))],
                     Conflicts = conflicts,
                     Listed = [.. lines.Where(static l => l.Kind == "listed").Select(static l => new LoadReportListed(l.Entity, l.LegacyId, l.Code)).Concat(accepted.Unused())],
                     ChangedValues = outcome.ChangedValues,
                     Unloaded = [.. unloaded.Where(static u => u.Value > 0).Select(static u => new LoadReportUnloaded(u.Key, u.Value))],
-                    Samples = await SampleAsync(snapshot, db, plan, request.Mapping, mine, cancellationToken).ConfigureAwait(false),
+                    Samples = await SampleAsync(snapshot, db, lookup, plan, request.Mapping, cancellationToken).ConfigureAwait(false),
                 };
 
-                if (request.Record)
+                // A pass is recorded only when its report is written: close reads it, and a report that nobody has is no check. A check that passed and writes no file leaves the record as it was; one that failed takes a pass
+                // away, file or not. The run counts as not passed while the files are written.
+                var written = request.ReportFolder is not null;
+                if ((request.Record && written) || !passed)
                 {
                     state.CheckedRun = state.Run;
                     state.CheckedMapping = request.Mapping.Fingerprint;
-                    state.Passed = passed;
+                    state.Passed = false;
                     await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
                 }
+
+                if (request.ReportFolder is { } folder)
+                {
+                    LoadFiles.MakeFolder(folder);
+                    LoadFiles.Write(Path.Combine(folder, "report.json"), report.ToJson());
+                    LoadFiles.Write(Path.Combine(folder, "report.html"), LoadReportHtml.Write(report));
+                }
+
+                if (request.Record && written && passed)
+                {
+                    state.Passed = true;
+                    await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+                }
+
                 return report;
             }
         }
@@ -191,7 +220,7 @@ public static partial class LoadRunner
 
     // One check: the old side by its own query of the table, the new side from the records the map holds for it, group by group.
     private static async Task<(List<(string Group, decimal Source, decimal Target, decimal Merged)> Groups, int Unloaded)> SumAsync(
-        ILoadSnapshot snapshot, EolentDbContext db, LoadPlan plan, LoadMapping mapping, MappingCheck check, List<LoadMapRow> map, CancellationToken cancellationToken)
+        ILoadSnapshot snapshot, EolentDbContext db, EolentDbContext lookup, LoadPlan plan, LoadMapping mapping, MappingCheck check, CancellationToken cancellationToken)
     {
         var entries = plan.Entries.Where(e => e.Entity == check.Target.Entity && e.Mapping.From == check.Table).ToList();
         var property = check.Target.By is { } by ? entries[0].Writer.RecordType.GetProperty(PlanSeries.PropertyName(by)) : null;
@@ -204,7 +233,8 @@ public static partial class LoadRunner
         // The key only orders the rows; what is added and grouped is what the check names.
         var key = entries[0].Read.Columns.Take(entries[0].Read.KeyLength).Select(static c => c.Name).ToList();
         // The rows that were merged into another: a sum of the new records holds none of their amounts.
-        var apart = map.Where(static r => r.State == "merged").Select(static r => r.LegacyId).ToHashSet(StringComparer.Ordinal);
+        var apart = (await lookup.Set<LoadMapRow>().AsNoTracking().Where(r => r.Entity == check.Target.Entity && r.State == "merged").Select(static r => r.LegacyId)
+            .ToListAsync(cancellationToken).ConfigureAwait(false)).ToHashSet(StringComparer.Ordinal);
         var merged = new Dictionary<string, decimal>(comparer);
         List<string> names = [.. key, .. check.Columns.Concat(new[] { column, check.Only?.Column }.OfType<string>()).Select(n => n.StartsWith(check.Table + ".", StringComparison.Ordinal) ? n[(check.Table.Length + 1)..] : n)];
         bool Secret(string name) => LoadPlan.IsSecretName(name) || mapping.SecretColumns.Contains(check.Table + "." + name, StringComparer.Ordinal);
@@ -241,7 +271,7 @@ public static partial class LoadRunner
                     else
                     {
                         // Counted apart, so that it is seen and judged.
-                        old["(unreadable values)"] = old.GetValueOrDefault("(unreadable values)") + 1;
+                        old[Unreadable] = old.GetValueOrDefault(Unreadable) + 1;
                     }
                 }
             }
@@ -254,22 +284,27 @@ public static partial class LoadRunner
         }
 
         var prefixes = entries.Select(e => mapping.Source + ":" + e.Mapping.Name + ":").ToList();
-        // A count counts the old rows the records stand for, so merged rows count too; a sum counts each record once.
-        var loaded = map.Where(r => prefixes.Any(p => r.LegacyId.StartsWith(p, StringComparison.Ordinal))).GroupBy(static r => r.NewId).ToDictionary(static g => g.Key, static g => g.Count());
-        var made = map.Select(static r => r.NewId).ToHashSet();
         var field = check.Target.Field is { } named ? entries[0].Writer.RecordType.GetProperty(PlanSeries.PropertyName(named)) : null;
         var others = 0;
-        await foreach (var (id, record) in LoadRecords.ReadAllAsync(db, entries[0].Writer.RecordType).WithCancellation(cancellationToken).ConfigureAwait(false))
+        await foreach (var (id, record, stands) in MappedAsync(db, lookup, check.Target.Entity, entries, mapping.Source, cancellationToken).ConfigureAwait(false))
         {
-            if (!loaded.TryGetValue(id, out var rows))
+            // A count counts the old rows the records stand for, so merged rows count too; a sum counts each record once.
+            if (stands.Rows == 0)
             {
-                others += made.Contains(id) ? 0 : 1;
+                others += stands.Made ? 0 : 1;
                 continue;
             }
 
             var value = property?.GetValue(record);
             var group = property is null ? string.Empty : month ? Month(plan.TimeZone, value) : GroupText(value);
-            now[group] = now.GetValueOrDefault(group) + (check.Kind == "sum" ? Amount(field!.GetValue(record)) ?? 0 : rows);
+            var added = check.Kind == "sum" ? Amount(field!.GetValue(record)) : stands.Rows;
+            if (added is null)
+            {
+                // Counted apart, as on the old side.
+                now[Unreadable] = now.GetValueOrDefault(Unreadable) + 1;
+            }
+
+            now[group] = now.GetValueOrDefault(group) + (added ?? 0);
         }
 
         var groups = old.Keys.Union(now.Keys, comparer).Order(StringComparer.Ordinal).ToList();
@@ -280,6 +315,8 @@ public static partial class LoadRunner
 
         return ([.. groups.Select(g => (g, old.GetValueOrDefault(g), now.GetValueOrDefault(g), merged.GetValueOrDefault(g)))], others);
     }
+
+    private const string Unreadable = "(unreadable values)";
 
     private static decimal? Amount(object? value) => value switch
     {
@@ -316,19 +353,61 @@ public static partial class LoadRunner
         };
     }
 
+    // Every record of an entity with what the map says of it: the rows of these entries that it stands for, how many of them are not merged ones, and whether any row made it.
+    private static async IAsyncEnumerable<(Guid Id, object Record, (int Rows, int Own, bool Made) Stands)> MappedAsync(
+        EolentDbContext db, EolentDbContext lookup, string entity, List<PlanEntry> entries, string source, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var prefixes = entries.Select(e => source + ":" + e.Mapping.Name + ":").ToList();
+        await foreach (var page in PagesAsync(LoadRecords.ReadAllAsync(db, entries[0].Writer.RecordType), cancellationToken).ConfigureAwait(false))
+        {
+            var ids = page.ConvertAll(static r => r.Id);
+            var stands = new Dictionary<Guid, (int Rows, int Own, bool Made)>();
+            foreach (var row in await lookup.Set<LoadMapRow>().AsNoTracking().Where(r => r.Entity == entity && ids.Contains(r.NewId))
+                .Select(static r => new { r.LegacyId, r.NewId, r.State }).ToListAsync(cancellationToken).ConfigureAwait(false))
+            {
+                var of = prefixes.Any(p => row.LegacyId.StartsWith(p, StringComparison.Ordinal)) ? 1 : 0;
+                var sofar = stands.GetValueOrDefault(row.NewId);
+                stands[row.NewId] = (sofar.Rows + of, sofar.Own + (row.State == "merged" ? 0 : of), true);
+            }
+
+            foreach (var (id, record) in page)
+            {
+                yield return (id, record, stands.GetValueOrDefault(id));
+            }
+        }
+    }
+
+    private static async IAsyncEnumerable<List<(Guid Id, object Record)>> PagesAsync(IAsyncEnumerable<(Guid Id, object Record)> records, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var page = new List<(Guid Id, object Record)>(Page);
+        await foreach (var record in records.WithCancellation(cancellationToken).ConfigureAwait(false))
+        {
+            page.Add(record);
+            if (page.Count == Page)
+            {
+                yield return page;
+                page = new(Page);
+            }
+        }
+
+        if (page.Count > 0)
+        {
+            yield return page;
+        }
+    }
+
     // The records with the smallest ids of each entity, so that two checks show the same ones, each with its old row.
     private static async Task<IReadOnlyList<LoadReportSample>> SampleAsync(
-        ILoadSnapshot snapshot, EolentDbContext db, LoadPlan plan, LoadMapping mapping, List<LoadMapRow> mine, CancellationToken cancellationToken)
+        ILoadSnapshot snapshot, EolentDbContext db, EolentDbContext lookup, LoadPlan plan, LoadMapping mapping, CancellationToken cancellationToken)
     {
         var samples = new List<LoadReportSample>();
         foreach (var group in plan.Entries.GroupBy(static e => e.Entity))
         {
-            var loaded = mine.Where(r => r.Entity == group.Key && r.State != "merged").ToDictionary(static r => r.LegacyId, static r => r.NewId, StringComparer.Ordinal);
-            var ids = loaded.Values.ToHashSet();
+            var entries = group.ToList();
             var records = new SortedDictionary<string, (Guid Id, object Record)>(StringComparer.Ordinal);
-            await foreach (var (id, record) in LoadRecords.ReadAllAsync(db, group.First().Writer.RecordType).WithCancellation(cancellationToken).ConfigureAwait(false))
+            await foreach (var (id, record, stands) in MappedAsync(db, lookup, group.Key, entries, mapping.Source, cancellationToken).ConfigureAwait(false))
             {
-                if (ids.Contains(id))
+                if (stands.Own > 0)
                 {
                     records[id.ToString("D")] = (id, record);
                     if (records.Count > Samples)
@@ -339,12 +418,17 @@ public static partial class LoadRunner
             }
 
             var chosen = records.Values.ToDictionary(static r => r.Id, static r => r.Record);
+            var ids = chosen.Keys.ToList();
+            var prefix = mapping.Source + ":";
+            var loaded = (await lookup.Set<LoadMapRow>().AsNoTracking().Where(r => r.Entity == group.Key && r.State != "merged" && ids.Contains(r.NewId))
+                    .Select(static r => new { r.LegacyId, r.NewId }).ToListAsync(cancellationToken).ConfigureAwait(false))
+                .Where(r => r.LegacyId.StartsWith(prefix, StringComparison.Ordinal)).ToDictionary(static r => r.LegacyId, static r => r.NewId, StringComparer.Ordinal);
             var found = new List<LoadReportSample>();
-            foreach (var entry in group)
+            foreach (var entry in entries)
             {
                 await foreach (var row in snapshot.ReadAsync(entry.Read, cancellationToken).ConfigureAwait(false))
                 {
-                    if (LegacyIdOf(mapping, entry, row) is not { } legacyId || !loaded.TryGetValue(legacyId, out var sample) || !chosen.ContainsKey(sample))
+                    if (LegacyIdOf(mapping, entry, row) is not { } legacyId || !loaded.TryGetValue(legacyId, out var sample))
                     {
                         continue;
                     }

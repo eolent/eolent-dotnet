@@ -109,3 +109,16 @@ public sealed class SqlServerDbAdoptionTests(SqlServerFixture fixture, ITestOutp
     private const string Indexes = "SELECT COUNT(*)" + FromIndexes;
     private const string IndexIds = "SELECT p.hobt_id" + FromIndexes + " ORDER BY p.hobt_id";
 }
+
+[Collection("sqlserver")]
+[Trait("Category", "Database")]
+public sealed class SqlServerDbImportAgainTests(SqlServerFixture fixture) : DbImportAgainContract
+{
+    private static readonly string Application = typeof(SqlServerDbImportTests).Assembly.Location;
+
+    internal override Task<ImportDatabase> EmptyDatabaseAsync()
+    {
+        var factory = SqlServerDriver.Load(Application);
+        return Task.FromResult(new ImportDatabase("sqlserver", fixture.EmptyConnectionString(Guid.NewGuid().ToString("N")), "shop", () => factory.CreateConnection()!, ["--driver", Application]));
+    }
+}
