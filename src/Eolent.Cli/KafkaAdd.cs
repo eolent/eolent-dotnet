@@ -79,6 +79,11 @@ public sealed partial class CliApp
         KafkaImage(session, root);
         KafkaDevelopment(session, root, folder);
 
+        if (session.Failed)
+        {
+            return null;
+        }
+
         var compose = Path.Combine(root, "compose.dev.yaml");
         if (File.Exists(compose))
         {
