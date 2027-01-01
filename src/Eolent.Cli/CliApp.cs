@@ -744,6 +744,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
             WriteDefinition(session, projectFolder, module, first, new Dictionary<string, ReferenceTarget>());
         }
 
+        var imported = false;
         if (shape is not null && !session.Failed)
         {
             // In a dry run the template's files and the entity's are not there: what the generator would write is read instead.
@@ -751,7 +752,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
                 ? EntityGenerator.Files(prefix, module, first).ToDictionary(f => Path.GetFullPath(Path.Combine(projectFolder, f.Path)), static f => f.Text, StringComparer.Ordinal)
                 : new Dictionary<string, string>(StringComparer.Ordinal);
             var written = new ModuleFiles(projectFolder, planned);
-            AddImport(session, root, written, prefix, module, shape);
+            imported = AddImport(session, root, written, prefix, module, shape);
             if (!session.Failed)
             {
                 ImportNext(session, prefix, module, shape, written);
@@ -761,7 +762,8 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
         if (host is null)
         {
             session.Skip("edit", "host project", "no *.Host project under src: the module is created but not wired; add the reference, the registration and the endpoint mapping by hand");
-            AddModuleNext(session, prefix, module, created);
+            await WriteImportOperationAsync(session, root, prefix, module, imported).ConfigureAwait(false);
+            AddModuleNext(session, prefix, module, created && !imported);
             return null;
         }
 
@@ -803,11 +805,20 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
 
         if (!session.Failed)
         {
-            AddModuleNext(session, prefix, module, created);
+            await WriteImportOperationAsync(session, root, prefix, module, imported).ConfigureAwait(false);
+        }
+
+        if (!session.Failed)
+        {
+            AddModuleNext(session, prefix, module, created && !imported);
         }
 
         return null;
     }
+
+    /// <summary>The template's manifest lists the native operations only: the import's is written from the endpoints by the module's manifest test, as <c>entity add</c> and <c>import add</c> do it.</summary>
+    private static Task WriteImportOperationAsync(Session session, string root, string prefix, string module, bool imported) =>
+        imported ? RunModuleTestsAsync(session, root, prefix + "." + module) : Task.CompletedTask;
 
     /// <summary>Puts the usings of every C# file under the folders in the order of <c>dotnet format</c> (<see cref="CSharpUsings"/>); a file already in order is not touched or reported.</summary>
     private static void SortUsings(Session session, IEnumerable<string> folders)
