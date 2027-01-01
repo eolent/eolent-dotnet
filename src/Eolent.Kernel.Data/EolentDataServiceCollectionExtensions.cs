@@ -32,9 +32,9 @@ public static class EolentDataServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(configure);
         services.AddDbContext<TContext>((provider, options) =>
         {
-            // EF Core logs a failed save at Error with the database's exception, and SQL Server's message of a taken unique value holds that value. The failure still reaches the caller as an exception, and
+            // EF Core logs a failed command and a failed save at Error with the database's exception, and SQL Server's message of a taken unique value holds that value. The failure still reaches the caller as an exception, and
             // whoever does not handle it logs it. An application that wants EF's own entry sets the level of Microsoft.EntityFrameworkCore.Update to Debug.
-            options.ConfigureWarnings(static warnings => warnings.Log((CoreEventId.SaveChangesFailed, LogLevel.Debug)));
+            options.ConfigureWarnings(static warnings => warnings.Log((CoreEventId.SaveChangesFailed, LogLevel.Debug), (RelationalEventId.CommandError, LogLevel.Debug)));
             configure(provider, options);
             QuietRefusals(provider, options);
         });
