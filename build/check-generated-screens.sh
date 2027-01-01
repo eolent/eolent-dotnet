@@ -2,7 +2,7 @@
 # Drives the screens of a generated application in a browser. An application with the entities that people make (required text, long text, groups, a lookup with an order, a reference, a child section,
 # soft delete, a department-owned entity, an import) is generated, its web project type-checked, tested and built, its host started on PostgreSQL behind a stand-in identity provider, and Playwright
 # (build/web-browser/screens) works with it as an administrator and as a person who may only read. The other checks type the screens and test them with a client that is made up; this one presses the buttons.
-# Needs: Docker or a PostgreSQL on APP_CONNECTION, curl, python3, jq, Node.js 22 or later. The kit (@eolent/*) is taken from the tarballs that `pnpm check:packages` of eolent-react writes.
+# Needs: Docker or a PostgreSQL on APP_CONNECTION, curl, python3, jq, Node.js 22.18 or later. The kit (@eolent/*) is taken from the tarballs that `pnpm check:packages` of eolent-react writes.
 # Usage: build/check-generated-screens.sh <folder with the kit tarballs>   (from the repository root, after a restore and a Release build)
 # Optional: EOLENT_BROWSER_RESULTS=<folder> keeps the logs and traces of a failure there; EOLENT_BROWSER_SKIP_INSTALL=1 skips `playwright install`.
 set -euo pipefail
