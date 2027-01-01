@@ -133,7 +133,11 @@ public static partial class RecordFilesEndpoints
             }
             catch (ConcurrencyConflictException)
             {
-                // Somebody else took it back between the read and the commit.
+                // Somebody else took it back between the read and the commit. A transaction that lost for another reason left it published, and the caller must be told.
+                if ((await publications.TokensAsync([file.Id], context.RequestAborted).ConfigureAwait(false)).ContainsKey(file.Id))
+                {
+                    throw;
+                }
             }
         }
 
