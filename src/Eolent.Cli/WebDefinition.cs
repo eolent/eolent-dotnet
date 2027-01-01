@@ -40,6 +40,9 @@ internal static class WebDefinition
     /// <summary>Whether the definition file at <paramref name="path"/> says that the entity has an import.</summary>
     public static bool HasImport(string path) => Has(path, "import");
 
+    /// <summary>Whether the definition file at <paramref name="path"/> says that the entity has a history.</summary>
+    public static bool HasHistory(string path) => Has(path, "history");
+
     private static bool Has(string path, string property)
     {
         if (!File.Exists(path))
@@ -65,7 +68,7 @@ internal static class WebDefinition
     /// The definition of <paramref name="entity"/> as the file holds it (two-space indentation, a final newline), of <paramref name="version"/>: version 1 has no values, default or plural of a
     /// reference (the screens then show a text box and the referred record's id; the server still checks the values).
     /// </summary>
-    public static string Text(string module, EntityDefinition entity, IReadOnlyDictionary<string, ReferenceTarget> targets, int version = Version, bool attachments = false, bool import = false, bool imported = false, bool createdAt = true, bool search = true, bool listFilters = true, IReadOnlyList<string>? sameRecordAs = null, string? display = null, IReadOnlyList<string>? columns = null)
+    public static string Text(string module, EntityDefinition entity, IReadOnlyDictionary<string, ReferenceTarget> targets, int version = Version, bool attachments = false, bool import = false, bool imported = false, bool createdAt = true, bool search = true, bool listFilters = true, IReadOnlyList<string>? sameRecordAs = null, string? display = null, IReadOnlyList<string>? columns = null, bool history = false)
     {
         ArgumentNullException.ThrowIfNull(entity);
         ArgumentNullException.ThrowIfNull(targets);
@@ -85,6 +88,10 @@ internal static class WebDefinition
             {
                 json.WriteString("display", named);
             }
+            else if (entity.NumberField is { } number)
+            {
+                json.WriteString("display", number.Wire);
+            }
 
             // The columns of the list after the one that names the record, where the owner of an imported table chose them.
             if (columns is not null)
@@ -102,7 +109,7 @@ internal static class WebDefinition
             // A server field is left out: the definition (version 2) has no read-only field yet, and the screens would put it into the create and edit forms. The API still answers it.
             // Version 2: the owner's property (a department's, which the client names) is the owner block's, not one of the user's fields: the screens add a department picker from it.
             var ownerName = entity.Owned is { } ownedRule && version >= 2 ? EntityDefinition.OwnerField(ownedRule).Name : null;
-            foreach (var field in entity.ClientFields.Where(f => f.Name != ownerName))
+            foreach (var field in entity.Fields.Where(f => (f.Client || f.Numbered) && f.Name != ownerName))
             {
                 json.WriteStartObject();
                 json.WriteString("name", field.Wire);
@@ -116,6 +123,11 @@ internal static class WebDefinition
                 if (field.Type == FieldType.String)
                 {
                     json.WriteNumber("length", field.Length);
+                }
+
+                if (field.Numbered)
+                {
+                    json.WriteBoolean("readOnly", true);
                 }
 
                 if (field.Long)
@@ -270,6 +282,12 @@ internal static class WebDefinition
                 json.WriteBoolean("attachments", true);
             }
 
+            // Version 2: the record's page gets a History part (GET .../{id}/history).
+            if (history && version >= 2)
+            {
+                json.WriteBoolean("history", true);
+            }
+
             // Version 2: the list can import rows (POST .../actions/import).
             if (import && version >= 2)
             {
@@ -286,6 +304,49 @@ internal static class WebDefinition
 
         return Encoding.UTF8.GetString(stream.ToArray()) + "\n";
     }
+
+    /// <summary>
+    /// The definition of a record with the <c>lines</c> block added (a definition that has one is left alone): what the screens need to edit the lines inside the record's form. The fields are
+    /// written as the record's own, without the server's; <c>computed</c> and <c>totals</c> are the values that only the server writes, of a line and of the record.
+    /// </summary>
+    public static string AddLines(string json, LinesShape shape, string moduleFolder)
+    {
+        ArgumentNullException.ThrowIfNull(shape);
+        if (System.Text.Json.Nodes.JsonNode.Parse(json) is not System.Text.Json.Nodes.JsonObject definition)
+        {
+            throw new InvalidOperationException("the definition is not a JSON object.");
+        }
+
+        if (definition["lines"] is not null)
+        {
+            return json;
+        }
+
+        var version = definition["definitionVersion"]?.GetValue<int>() ?? Version;
+        var line = shape.Line;
+        var targets = line.Fields.Where(static f => f.Reference is not null)
+            .Select(f => (f.Name, Target: Target(moduleFolder, f.Reference!)))
+            .Where(static t => t.Target is not null)
+            .ToDictionary(static t => t.Name, static t => t.Target!, StringComparer.Ordinal);
+        var own = System.Text.Json.Nodes.JsonNode.Parse(Text(shape.Module, line, targets, version))!.AsObject();
+        var block = new System.Text.Json.Nodes.JsonObject
+        {
+            ["entity"] = line.Name,
+            ["plural"] = line.Plural,
+            ["apiPath"] = line.Route.Segment,
+            ["parentProperty"] = shape.ParentIdWire,
+            ["operationPrefix"] = shape.ModuleKey + line.Plural,
+            ["fields"] = own["fields"]!.DeepClone(),
+            ["references"] = own["references"]!.DeepClone(),
+            ["computed"] = Computed(shape.Total is null ? null : "amount"),
+            ["totals"] = Computed(shape.Total?.Wire),
+        };
+        definition["lines"] = block;
+        return definition.ToJsonString(new JsonSerializerOptions { WriteIndented = true, IndentSize = 2 }) + "\n";
+    }
+
+    private static System.Text.Json.Nodes.JsonArray Computed(string? name)
+        => name is null ? [] : [new System.Text.Json.Nodes.JsonObject { ["name"] = name, ["type"] = "decimal" }];
 
     /// <summary>
     /// The reference target <paramref name="target"/> as its own definition describes it (its plural, API path, id parameter

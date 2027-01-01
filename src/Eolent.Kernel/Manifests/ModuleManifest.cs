@@ -165,14 +165,23 @@ public sealed record ManifestEntity
 
     public bool Import { get; init; }
 
+    /// <summary>A person who may read a record sees its history (spec/history.md).</summary>
+    public bool History { get; init; }
+
     public bool Auditing { get; init; } = true;
 
     public bool AuditReads { get; init; }
 
     public IReadOnlyList<string> SensitiveProperties { get; init; } = [];
 
+    /// <summary>Text properties, as in the API representation, that may also hold a text in other languages of the tenant (spec/content-languages.md).</summary>
+    public IReadOnlyList<string> TranslatedProperties { get; init; } = [];
+
     /// <summary>When set, people see only the rows that belong to them (spec/record-access.md).</summary>
     public ManifestRecordAccess? RecordAccess { get; init; }
+
+    /// <summary>The entity is the lines of this entity of the same module, written <c>Module.Entity</c> (spec/lines.md).</summary>
+    public string? LinesOf { get; init; }
 }
 
 /// <summary>Whose rows a person sees: its own (<c>person</c>) or its department's (<c>department</c>).</summary>

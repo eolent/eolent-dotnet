@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Reflection;
 using Eolent.Files.Api;
+using Eolent.Kernel.Data;
 using Eolent.Kernel.Jobs;
 using Eolent.Kernel.Manifests;
 using Eolent.Kernel.Modules;
@@ -30,6 +31,8 @@ internal sealed class WidgetsModule : EolentModule
     {
         // The files of a widget go with its row.
         services.AddRecordFiles<Widget>(WidgetEndpoints.Module, static w => w.Id);
+        // The name of a widget may also have a text in other languages of the tenant (translatedProperties in the manifest).
+        services.AddEolentTranslations<Widget>(WidgetEndpoints.Module, "Widget");
         services.AddEolentJob<TouchJob>("Widgets.Jobs.Touch");
         services.AddEolentJob<SlowJob>("Widgets.Jobs.Slow");
         services.AddEolentJob<FailJob>("Widgets.Jobs.Fail");

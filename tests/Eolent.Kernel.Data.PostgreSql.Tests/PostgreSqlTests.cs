@@ -119,6 +119,17 @@ public sealed class PostgreSqlSoftDeleteTests(PostgreSqlFixture fixture) : SoftD
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
 }
 
+/// <summary>The lines of a record on a real PostgreSql: the filter through the record translates, the order of the deletes holds.</summary>
+[Collection("postgresql")]
+[Trait("Category", "Database")]
+public sealed class PostgreSqlRecordLinesTests(PostgreSqlFixture fixture) : RecordLinesContract
+{
+    // The contract opens the same database several times; it is created once, empty, for the model of the contract.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _databases = new();
+
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(_databases.GetOrAdd(database, fixture.EmptyConnectionString));
+}
+
 /// <summary>A deleted row keeps its unique key, on a real PostgreSQL.</summary>
 [Collection("postgresql")]
 [Trait("Category", "Database")]
@@ -671,6 +682,15 @@ public sealed class PostgreSqlBatchTests(PostgreSqlFixture fixture) : BatchContr
 public sealed class PostgreSqlOutsideCallTests(PostgreSqlFixture fixture) : Eolent.Bookings.DataContract.OutsideCallContract
 {
     protected override string EmptyDatabase() => fixture.EmptyConnectionString(Guid.NewGuid().ToString("N"));
+
+    protected override void UseProvider(DbContextOptionsBuilder builder, string connectionString) => builder.UseEolentPostgreSql(connectionString);
+}
+
+[Collection("postgresql")]
+[Trait("Category", "Database")]
+public sealed class PostgreSqlTranslationsTests(PostgreSqlFixture fixture) : TranslationsContract
+{
+    protected override string NewDatabase() => fixture.EmptyConnectionString(System.Guid.NewGuid().ToString("N"));
 
     protected override void UseProvider(DbContextOptionsBuilder builder, string connectionString) => builder.UseEolentPostgreSql(connectionString);
 }

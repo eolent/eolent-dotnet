@@ -3,6 +3,8 @@ using System.Linq;
 using Eolent.Kernel.AspNetCore;
 using Eolent.Kernel.Manifests;
 using Eolent.Kernel.Modules;
+using Eolent.Kernel.Settings;
+using Eolent.Kernel.Translations;
 using Eolent.Localization.Application;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -13,8 +15,8 @@ using Microsoft.Extensions.Primitives;
 namespace Eolent.Localization.Api;
 
 /// <summary>
-/// The platform module <c>localization</c> (spec/localization.md): it declares the setting <c>Localization.DefaultCulture</c> and the public operation
-/// <c>localizationResourcesGet</c>. Add it with <c>builder.AddModule(new LocalizationModule())</c>, and map the operation with <see cref="LocalizationEndpoints.MapEolentLocalization"/>.
+/// The platform module <c>localization</c> (spec/localization.md): it declares the setting <c>Localization.DefaultCulture</c> the setting <c>Localization.ContentLanguages</c>, the public operation
+/// <c>localizationResourcesGet</c> and <c>localizationContentLanguagesGet</c>. Add it with <c>builder.AddModule(new LocalizationModule())</c>, and map the operation with <see cref="LocalizationEndpoints.MapEolentLocalization"/>.
 /// Where the setting's values are stored is up to the settings module or the host (<c>AddEolentSettings</c>).
 /// </summary>
 public sealed class LocalizationModule : EolentModule
@@ -41,6 +43,13 @@ public static class LocalizationEndpoints
     public static IEndpointConventionBuilder MapEolentLocalization(this IEndpointRouteBuilder endpoints)
     {
         ArgumentNullException.ThrowIfNull(endpoints);
+        endpoints.MapGet("/api/v1/localization/content-languages", async (HttpContext context) =>
+        {
+            var settings = context.RequestServices.GetService<ISettings>();
+            var languages = settings is null ? [] : await ContentLanguages.GetAsync(settings, context.RequestAborted).ConfigureAwait(false);
+            return Results.Json(new Eolent.Localization.Contracts.ContentLanguagesResponse(languages));
+        }).RequireAuthenticatedCaller().EolentOperation("localization", "localizationContentLanguagesGet", Tenancy.TenantScoped, summary: "The languages in which the tenant keeps texts. Any signed-in user.")
+            .Produces<Eolent.Localization.Contracts.ContentLanguagesResponse>(StatusCodes.Status200OK);
         return endpoints.MapGet("/api/v1/localization/resources/{culture}", async (string culture, HttpContext context) =>
         {
             var result = await context.RequestServices.GetRequiredService<ILocalizationResourcesService>().GetAsync(culture, context.RequestAborted).ConfigureAwait(false);
