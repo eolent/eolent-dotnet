@@ -2,8 +2,9 @@
 # Proves that a soft delete works in an application the command line generated, on a real PostgreSQL (eolent-dotnet#413): an `--auth own` application with an entity written by `entity add --delete`, its host started,
 # and one person who deletes a record, sees it in the deleted list with their own id as `deletedBy`, restores it, deletes it again and purges it. The sample (and the conformance suite that runs against it) owns entities
 # of a record scope, so a delete there always has a caller of its own; an application with no owned entity does not, and a defect that left `deletedBy` empty went through every other check.
-# Needs: Docker or a PostgreSQL on APP_CONNECTION, curl, python3. Usage: build/check-generated-soft-delete.sh   (from the repository root, after a restore and a Release build)
+# Needs: Docker or a PostgreSQL on APP_CONNECTION, curl, python3. Usage: build/check-generated-soft-delete.sh   (from the repository root; it builds Release first)
 set -euo pipefail
+"$(dirname "$0")/build-release.sh"
 
 root="$(pwd)"
 work="$(mktemp -d)"

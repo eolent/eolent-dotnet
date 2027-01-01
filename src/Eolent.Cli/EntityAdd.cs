@@ -12,7 +12,7 @@ public sealed partial class CliApp
 {
     private static async Task<string?> EntityAddAsync(Session session, Args args)
     {
-        var problem = Check(args, ["module", "plural", "field", "prefix", "ui", "web", "delete", "hard-delete", "delete-permission", "no-create", "no-update", "lookup", "row", "key", "key-within", "server", "attachments", "owned", "import", "no-import"], 3);
+        var problem = Check(args, ["module", "plural", "field", "prefix", "ui", "web", "delete", "hard-delete", "delete-permission", "no-create", "no-update", "lookup", "row", "key", "key-within", "server", "sortable", "filterable", "attachments", "owned", "import", "no-import"], 3);
         if (problem is not null)
         {
             return problem;
@@ -102,6 +102,12 @@ public sealed partial class CliApp
             return fieldProblem;
         }
 
+        (fields, fieldProblem) = EntityDefinition.MarkQueried(fields, args.GetAll("sortable"), args.GetAll("filterable"));
+        if (fieldProblem is not null)
+        {
+            return fieldProblem;
+        }
+
         var (key, keyWithin, keyProblem) = EntityDefinition.CheckKey(fields, args.Get("key"), args.Get("key-within"), lookup);
         if (keyProblem is not null)
         {
@@ -182,6 +188,21 @@ public sealed partial class CliApp
         var entity = new EntityDefinition(name, plural, fields, args.Flag("delete"), deletePermission, !args.Flag("no-create"), !args.Flag("no-update"), lookup, lookup ? rows : null, key, keyWithin, owned, args.Flag("delete") && !args.Flag("hard-delete"));
         // An entity that is there keeps its path: a repeat must write the same files.
         entity = entity with { Existing = ApiRoute.Of(api, name, plural) };
+        // A new one takes a path that no other module serves, the installed add-ons included.
+        if (!File.Exists(Path.Combine(api, name + "Endpoints.cs")))
+        {
+            var (pathProblem, restored) = await PathProblemAsync(session, args, root, moduleFolder, entity.Route.Segment).ConfigureAwait(false);
+            if (!restored)
+            {
+                return null;
+            }
+
+            if (pathProblem is not null)
+            {
+                return pathProblem;
+            }
+        }
+
         // A reference field needs its target before anything is written: the backend keeps the id as a plain guid, and the screens need the target's list and screens to make a picker.
         IReadOnlyDictionary<string, ReferenceTarget> targets = new Dictionary<string, ReferenceTarget>();
         if (fields.Any(static f => f.Reference is not null))
@@ -542,7 +563,10 @@ public sealed partial class CliApp
         // The module's folder is src/<Prefix>.<Module> under the application's root.
         var root = Path.GetDirectoryName(Path.GetDirectoryName(Path.GetFullPath(moduleFolder))) ?? moduleFolder;
         // A repeat without --attachments keeps what an earlier run said: the files are still there.
-        var text = WebDefinition.Text(module, entity, targets, WebDefinition.VersionFor(WebTool.ApplicationVersion(root)), attachments || WebDefinition.HasAttachments(path), WebDefinition.HasImport(path));
+        // A list that is there from before has no search beside its filters and pages, so its definition does not say it has.
+        var endpoints = Path.Combine(moduleFolder, Path.GetFileName(moduleFolder) + ".Api", entity.Name + "Endpoints.cs");
+        var search = !File.Exists(endpoints) || File.ReadAllText(endpoints).Contains(entity.Name + "Order.Properties", StringComparison.Ordinal);
+        var text = WebDefinition.Text(module, entity, targets, WebDefinition.VersionFor(WebTool.ApplicationVersion(root)), attachments || WebDefinition.HasAttachments(path), WebDefinition.HasImport(path), search: search);
         if (Session.Differs(path, text))
         {
             session.ReplaceFile(path, text, "the definition of " + entity.Name + " for the web project");

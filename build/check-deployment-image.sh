@@ -2,8 +2,9 @@
 # Proves the image of a generated application (docs/plans/deployment-kit.md, K2): the application is generated with `eolent new`, gets its first migration (`eolent migrations add Initial`), the image builds from its Dockerfile,
 # the image run with --migrate applies the migrations to an empty PostgreSQL (and a second run changes nothing), refuses a database that was made from the model, and the host in the image comes up healthy as an unprivileged user.
 # The Eolent packages are not published yet, so they are packed into a feed folder INSIDE the application folder (.nuget-feed) and nuget.config names it: the Dockerfile copies the folder.
-# Usage: build/check-deployment-image.sh   (from the repository root, after `dotnet build Eolent.sln -c Release`; needs Docker and network)
+# Usage: build/check-deployment-image.sh   (from the repository root; it builds Release first; needs Docker and network)
 set -euo pipefail
+"$(dirname "$0")/build-release.sh"
 
 root="$(pwd)"
 work="$(mktemp -d)"

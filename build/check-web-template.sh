@@ -4,9 +4,10 @@
 # The kit (@eolent/*) is not on npm yet (GL3), so the packages are the tarballs that `pnpm check:packages` of eolent-react writes (artifacts/*.tgz).
 # With --browser it goes on (GL1d): the application runs against a PostgreSQL and the reference identity provider, and a browser (Playwright) signs in, creates a record and checks a read-only user (build/web-browser).
 # With CHECK_AUTH=own the application is generated with `eolent new --auth own --web`: a host with its own tokens and a web project that signs in with a password form (no identity screens; no --browser).
-# Usage: [CHECK_AUTH=own] build/check-web-template.sh <folder with the kit tarballs> [--browser]   (run from the repository root, after `dotnet build Eolent.sln -c Release`; needs node 22 or later, npm and network for the other npm packages;
+# Usage: [CHECK_AUTH=own] build/check-web-template.sh <folder with the kit tarballs> [--browser]   (run from the repository root; it builds Release first; needs node 22 or later, npm and network for the other npm packages;
 #        --browser also needs Docker and a reference identity provider that is up and bootstrapped: deploy/reference-idp/up.sh, bootstrap.sh)
 set -euo pipefail
+"$(dirname "$0")/build-release.sh"
 
 root="$(pwd)"
 tarballs="$(cd "${1:?usage: build/check-web-template.sh <folder with the kit tarballs> [--browser]}" && pwd)"
@@ -152,6 +153,8 @@ expected=40; [[ "$auth" == own ]] && expected=45
 grep -rq "<RecordSection<" src/modules --include='*.tsx' && expected=$((expected + 6))
 # a kit whose generated screens handle a soft delete (Undo, the Deleted view, Restore and Purge, the notice of a deleted record) writes twelve more, for the entities that `entity add --delete` now writes with a delete that keeps the row
 grep -rq "useSoftDeleteAccess" src/modules --include='*.tsx' && expected=$((expected + 12))
+# a kit whose generated list has a search box (a definition that says "search") writes one more for each entity: what is typed goes to the list as q
+expected=$((expected + $( (grep -rl "searches the list for what is typed" src/modules --include='*.test.tsx' || true) | wc -l )))
 # a kit that writes _Import from Excel_ writes three more for each entity with a create: Priority, Ticket, Comment and Entry
 imports=$(find src/modules -name '*.import.tsx' | wc -l)
 [[ $imports -eq 0 || $imports -eq 4 ]] || { echo "Screens to import are written for $imports entities instead of the four with a create."; exit 1; }

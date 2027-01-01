@@ -461,6 +461,8 @@ internal static partial class AdoptionScripts
 
     private static ScriptStep SqlServerLocked(string title, string condition, string statement) => new(title, $"""
         DECLARE @attempt int = 0;
+        -- In a transaction of the caller nothing is tried again: the error goes to the caller, who rolls back the whole.
+        DECLARE @outer int = @@TRANCOUNT;
         WHILE 1 = 1
         BEGIN
           BEGIN TRY
@@ -470,10 +472,10 @@ internal static partial class AdoptionScripts
             BREAK;
           END TRY
           BEGIN CATCH
-            IF @@TRANCOUNT > 0 ROLLBACK;
+            IF @outer = 0 AND @@TRANCOUNT > 0 ROLLBACK;
             -- A statement that failed in its transaction has not come to the line that resets this.
             SET XACT_ABORT OFF;
-            IF ERROR_NUMBER() NOT IN (1222, 1205) OR @attempt >= {Attempts}
+            IF @outer > 0 OR ERROR_NUMBER() NOT IN (1222, 1205) OR @attempt >= {Attempts}
             BEGIN
               SET LOCK_TIMEOUT -1;
               THROW;

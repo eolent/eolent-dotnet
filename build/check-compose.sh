@@ -5,8 +5,9 @@
 # The Eolent packages and the kit are not published yet: the packages go into a feed folder inside the application (.nuget-feed) and the kit's tarballs into web/kit.
 # With CHECK_AUTH=own the application is generated with `eolent new --auth own`: no identity provider settings (TOKENS_SIGNINGKEY instead); without a kit folder Caddy only proxies /api and /openapi (profile api, everything else is 404), with one
 # the web project signs in with a password form and the `web` profile serves it.
-# Usage: [CHECK_AUTH=own] build/check-compose.sh [<folder with the kit tarballs>]   (from the repository root, after `dotnet build Eolent.sln -c Release`; needs Docker with compose, and node 22 or later and network for the web part)
+# Usage: [CHECK_AUTH=own] build/check-compose.sh [<folder with the kit tarballs>]   (from the repository root; it builds Release first; needs Docker with compose, and node 22 or later and network for the web part)
 set -euo pipefail
+"$(dirname "$0")/build-release.sh"
 
 root="$(pwd)"
 tarballs=""

@@ -12,6 +12,15 @@ using Eolent.Kernel.Loading;
 
 namespace Eolent.Kernel.Audit;
 
+/// <summary>A change of an old application, as <see cref="IAuditTrail.RecordCarried"/> adds it.</summary>
+/// <param name="Id">The id of the entry, derived from the old change, so that it is stored once.</param>
+/// <param name="OccurredAt">When the old change happened.</param>
+/// <param name="Kind"><see cref="AuditKind.Create"/>, <see cref="AuditKind.Update"/> or <see cref="AuditKind.Delete"/>.</param>
+/// <param name="Source">The short name of the old system.</param>
+/// <param name="SourceUserId">The old user's id; never a name or an address.</param>
+/// <param name="Changes">What changed.</param>
+public sealed record CarriedAuditEntry(Guid Id, DateTimeOffset OccurredAt, AuditKind Kind, string Source, string? SourceUserId, IReadOnlyList<AuditChange> Changes);
+
 /// <summary>The kind of an audit entry (spec/audit.md section 2).</summary>
 public enum AuditKind
 {
@@ -254,6 +263,51 @@ public sealed class AuditEntryFactory
     public EventEnvelope CreateLoad(string resourceType, Guid? tenantId, int count)
         => Create(AuditKind.Action, resourceType, resourceId: null, tenantId, [], "load", count);
 
+    /// <summary>
+    /// The entry of a change carried from an old application (spec/load.md section 7.2): its id and time are the old change's, its actor is the system with <c>x-component</c> <c>load</c>, the source and, when
+    /// known, the old user's id. It never names a person.
+    /// </summary>
+    public EventEnvelope CreateCarried(string resourceType, string resourceId, Guid? tenantId, CarriedAuditEntry carried)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(resourceType);
+        ArgumentException.ThrowIfNullOrEmpty(resourceId);
+        ArgumentNullException.ThrowIfNull(carried);
+        var actor = new JsonObject { ["type"] = "system", ["x-component"] = "load", ["x-source"] = carried.Source };
+        if (carried.SourceUserId is { } user)
+        {
+            actor["x-sourceUserId"] = user;
+        }
+
+        var entry = new JsonObject
+        {
+            ["id"] = carried.Id,
+            ["occurredAt"] = carried.OccurredAt.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", System.Globalization.CultureInfo.InvariantCulture),
+            ["tenantId"] = tenantId,
+            ["actor"] = actor,
+            ["kind"] = KindName(carried.Kind),
+            ["outcome"] = "succeeded",
+            ["resource"] = Resource(resourceType, resourceId),
+            ["traceId"] = TraceId(),
+        };
+        AddChanges(entry, carried.Changes);
+        return _events.Create(tenantId is null ? HostEntryEvent : EntryEvent, JsonSerializer.SerializeToElement(entry), subject: null, carried.Id);
+    }
+
+    private void AddChanges(JsonObject entry, IReadOnlyList<AuditChange> changes)
+    {
+        if (changes.Count == 0)
+        {
+            return;
+        }
+
+        var cap = _options.MaxChanges;
+        entry["changes"] = new JsonArray([.. changes.Take(cap).Select(static c => (JsonNode)c.ToJson())]);
+        if (changes.Count > cap)
+        {
+            entry["changesTruncated"] = true;
+        }
+    }
+
     private EventEnvelope Create(AuditKind kind, string resourceType, string? resourceId, Guid? tenantId, IReadOnlyList<AuditChange> changes, string? action, int? count)
     {
         ArgumentException.ThrowIfNullOrEmpty(resourceType);
@@ -300,16 +354,7 @@ public sealed class AuditEntryFactory
             entry["onBehalfOf"] = new JsonObject { ["type"] = "user", ["id"] = context.OnBehalfOf };
         }
 
-        if (changes.Count > 0)
-        {
-            var cap = _options.MaxChanges;
-            entry["changes"] = new JsonArray([.. changes.Take(cap).Select(static c => (JsonNode)c.ToJson())]);
-            if (changes.Count > cap)
-            {
-                entry["changesTruncated"] = true;
-            }
-        }
-
+        AddChanges(entry, changes);
         return _events.Create(tenantId is null ? HostEntryEvent : EntryEvent, JsonSerializer.SerializeToElement(entry), subject: null, id);
     }
 

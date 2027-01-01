@@ -6,10 +6,10 @@ using System.Text.Json;
 
 namespace Eolent.Kernel.Load;
 
-// load/accepted.json: the differences a person has accepted, each with its exact amount or its row, and why. A line that matches nothing accepts nothing and is listed.
+// load/accepted.json: the differences a person has accepted, each with its exact amount or its row, and why. A rejected row is named with the code of its rejection, a conflict without one (spec/load.md section 12.2). A line that matches nothing accepts nothing and is listed.
 internal sealed class LoadAccepted
 {
-    private sealed record Line(string? Check, string? Group, decimal? Difference, string? Entity, string? LegacyId, string Reason)
+    private sealed record Line(string? Check, string? Group, decimal? Difference, string? Entity, string? LegacyId, string? Code, string Reason)
     {
         public bool Used { get; set; }
     }
@@ -24,7 +24,7 @@ internal sealed class LoadAccepted
             return accepted;
         }
 
-        const string wrong = "The accepted differences are an array of lines, each with a \"reason\" and either \"check\", \"group\" and \"difference\", or \"entity\" and \"legacyId\"";
+        const string wrong = "The accepted differences are an array of lines, each with a \"reason\" and either \"check\", \"group\" and \"difference\", or \"entity\" and \"legacyId\", with the \"code\" of a rejected row";
         try
         {
             using var document = JsonDocument.Parse(json, new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip });
@@ -32,7 +32,8 @@ internal sealed class LoadAccepted
             {
                 var values = item.EnumerateObject().ToDictionary(static p => p.Name, static p => p.Value.GetString()!, StringComparer.Ordinal);
                 var ofCheck = values.ContainsKey("check") && values.ContainsKey("difference") && values.Keys.All(static k => k is "reason" or "check" or "group" or "difference");
-                var ofRow = values.ContainsKey("entity") && values.ContainsKey("legacyId") && values.Count == 3;
+                var ofRow = values.ContainsKey("entity") && values.ContainsKey("legacyId") && values.Keys.All(static k => k is "reason" or "entity" or "legacyId" or "code")
+                    && values.GetValueOrDefault("code") is not "";
                 if (string.IsNullOrWhiteSpace(values.GetValueOrDefault("reason")) || !(ofCheck || ofRow))
                 {
                     throw new LoadRefusedException($"{wrong}; line {accepted._lines.Count + 1} is not.");
@@ -41,7 +42,7 @@ internal sealed class LoadAccepted
                 accepted._lines.Add(new Line(
                     values.GetValueOrDefault("check"), values.GetValueOrDefault("group"),
                     ofCheck ? decimal.Parse(values["difference"], NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture) : null,
-                    values.GetValueOrDefault("entity"), values.GetValueOrDefault("legacyId"), values["reason"]));
+                    values.GetValueOrDefault("entity"), values.GetValueOrDefault("legacyId"), values.GetValueOrDefault("code"), values["reason"]));
             }
         }
         catch (Exception exception) when (exception is JsonException or InvalidOperationException or FormatException or OverflowException or ArgumentException)
@@ -61,13 +62,13 @@ internal sealed class LoadAccepted
 
     public LoadReportRow Judge(string entity, string legacyId, string? field, string code)
     {
-        var line = Row(entity, legacyId);
+        var line = Row(entity, legacyId, code);
         return new LoadReportRow(entity, legacyId, field, code, Use(line), line?.Reason);
     }
 
     public LoadReportConflict Judge(string entity, string legacyId)
     {
-        var line = Row(entity, legacyId);
+        var line = Row(entity, legacyId, null);
         return new LoadReportConflict(entity, legacyId, Use(line), line?.Reason);
     }
 
@@ -75,7 +76,7 @@ internal sealed class LoadAccepted
         .Select(static l => new LoadReportListed(l.Entity ?? l.Check!, l.LegacyId ?? l.Group ?? string.Empty, "unused-acceptance"));
 
     // A row without a usable key has no name, so nothing can accept it.
-    private Line? Row(string entity, string legacyId) => legacyId.Length == 0 ? null : _lines.FirstOrDefault(l => l.Entity == entity && l.LegacyId == legacyId);
+    private Line? Row(string entity, string legacyId, string? code) => legacyId.Length == 0 ? null : _lines.FirstOrDefault(l => l.Entity == entity && l.LegacyId == legacyId && l.Code == code);
 
     private static bool Use(Line? line)
     {
