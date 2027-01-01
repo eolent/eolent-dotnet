@@ -82,8 +82,8 @@ internal static class LoadSeriesNumbers
         var twice = new List<Guid>();
         foreach (var series in plan.Series)
         {
-            // Which old row holds each number.
-            var old = new Dictionary<(int?, long), (string Entity, string LegacyId)>();
+            // Which old row holds each number, by the short form of its entity and legacy identifier.
+            var old = new Dictionary<(int?, long), UInt128>();
             foreach (var group in series.Fields.GroupBy(static f => f.Entry))
             {
                 var entry = group.Key;
@@ -117,7 +117,7 @@ internal static class LoadSeriesNumbers
                         var key = KeyOf(series, year);
                         highest[key] = Math.Max(number, highest.GetValueOrDefault(key));
                         // A merged row writes no record, so it holds no number; one old row may hold its number in two fields of the series.
-                        if (kept && !merged.ContainsKey((entry.Entity, legacyId)) && !old.TryAdd((year, number), (entry.Entity, legacyId)) && old[(year, number)] != (entry.Entity, legacyId))
+                        if (kept && !merged.ContainsKey((entry.Entity, legacyId)) && Holder(entry.Entity, legacyId) is var holder && !old.TryAdd((year, number), holder) && old[(year, number)] != holder)
                         {
                             twice.Add(request.Key.IdOf(request.TenantId, entry.Entity, legacyId));
                         }
@@ -125,7 +125,7 @@ internal static class LoadSeriesNumbers
                 }
             }
 
-            await CheckRecordsAsync(series, old, request, services, twice, cancellationToken).ConfigureAwait(false);
+            await CheckRecordsAsync(series, old, services, twice, cancellationToken).ConfigureAwait(false);
         }
 
         return twice.Count == 0
@@ -133,9 +133,11 @@ internal static class LoadSeriesNumbers
             : throw new LoadRefusedException($"The load would make {twice.Count} old numbers of a series twice. The records concerned include {string.Join(", ", twice.Distinct().Take(10))}.");
     }
 
+    private static UInt128 Holder(string entity, string legacyId) => LegacyIds.Short(entity + "\n" + legacyId);
+
     // A record that is here already, typed by a person or loaded from another old row, holds its number.
     private static async Task CheckRecordsAsync(
-        PlanSeries series, Dictionary<(int?, long), (string Entity, string LegacyId)> old, LoadRequest request, IServiceProvider services, List<Guid> twice, CancellationToken cancellationToken)
+        PlanSeries series, Dictionary<(int?, long), UInt128> old, IServiceProvider services, List<Guid> twice, CancellationToken cancellationToken)
     {
         foreach (var field in series.Fields.DistinctBy(static f => (f.Entry.Entity, f.Field.Name)))
         {
@@ -144,19 +146,39 @@ internal static class LoadSeriesNumbers
             {
                 var db = scope.ServiceProvider.GetRequiredService<EolentDbContext>();
                 var entity = field.Entry.Entity;
-                var loaded = await db.Set<LoadMapRow>().AsNoTracking().Where(r => r.Entity == entity && r.State != "merged").ToDictionaryAsync(static r => r.NewId, static r => r.LegacyId, cancellationToken).ConfigureAwait(false);
+                var same = new List<(Guid Id, UInt128 Holder)>(Looked);
+                async Task LookAsync()
+                {
+                    // Whose old row a record with the number of an old row is: it holds that number rightly when it is the same row.
+                    var ids = same.ConvertAll(static s => s.Id);
+                    var loaded = (await db.Set<LoadMapRow>().AsNoTracking().Where(r => r.Entity == entity && r.State != "merged" && ids.Contains(r.NewId)).Select(static r => new { r.NewId, r.LegacyId })
+                        .ToListAsync(cancellationToken).ConfigureAwait(false)).ToDictionary(static r => r.NewId, static r => r.LegacyId);
+                    twice.AddRange(same.Where(s => !loaded.TryGetValue(s.Id, out var from) || Holder(entity, from) != s.Holder).Select(static s => s.Id));
+                    same.Clear();
+                }
+
                 var records = LoadRecords.ReadValuesAsync(db, field.Entry.Writer.RecordType, PlanSeries.PropertyName(field.Field.Name));
                 await foreach (var (id, value) in records.WithCancellation(cancellationToken).ConfigureAwait(false))
                 {
-                    if (value is not null && LegacyIds.Text(value) is { } text && series.Parse(text) is var (year, number) && old.TryGetValue((year, number), out var holder)
-                        && (holder.Entity != entity || !loaded.TryGetValue(id, out var from) || from != holder.LegacyId))
+                    if (value is not null && LegacyIds.Text(value) is { } text && series.Parse(text) is var (year, number) && old.TryGetValue((year, number), out var holder))
                     {
-                        twice.Add(id);
+                        same.Add((id, holder));
+                        if (same.Count == Looked)
+                        {
+                            await LookAsync().ConfigureAwait(false);
+                        }
                     }
+                }
+
+                if (same.Count > 0)
+                {
+                    await LookAsync().ConfigureAwait(false);
                 }
             }
         }
     }
+
+    private const int Looked = 500;
 
     private const string CannotRaise = "The store of the number series of this application cannot raise a series (ISequenceAdmin.RaiseAsync).";
 

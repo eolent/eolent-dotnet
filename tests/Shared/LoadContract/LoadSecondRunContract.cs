@@ -125,6 +125,49 @@ public abstract partial class LoadContract
     }
 
     [Fact]
+    public async Task A_row_that_refers_to_an_erased_record_says_so()
+    {
+        await using var host = await HostAsync();
+        Write("clients", Clients(3));
+        Write("bills", []);
+        await RunAsync(host);
+        await ChangeAsync(host, static (services, _) =>
+            services.GetRequiredService<ILoadErasure>().ForgetAsync("Sales.Customer", Key.IdOf(TenantA, "Sales.Customer", "oldshop:clients:2"), default));
+        var bills = Bills(3);
+        (bills[0]["client_id"], bills[1]["client_id"], bills[2]["client_id"]) = (2, 99, 1);
+        Write("bills", bills);
+
+        var result = await RunAsync(host);
+
+        Assert.Equal(
+            ["oldshop:bills:1 customerId Eolent.Load.ReferenceErased", "oldshop:bills:2 customerId Eolent.Validation.UnknownValue"],
+            result.Rejected.Select(static r => $"{r.LegacyId} {r.Field} {r.Code}").Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task An_issued_document_of_an_erased_record_is_loaded_and_names_what_is_left()
+    {
+        await using var host = await HostAsync(resolvesErased: true);
+        Write("clients", Clients(3));
+        Write("bills", []);
+        await RunAsync(host);
+        var left = Key.IdOf(TenantA, "Sales.Customer", "oldshop:clients:2");
+        await ChangeAsync(host, (services, _) => services.GetRequiredService<ILoadErasure>().ForgetAsync("Sales.Customer", left, default));
+        var bills = Bills(2);
+        (bills[0]["client_id"], bills[1]["client_id"]) = (2, 99);
+        Write("bills", bills);
+
+        var result = await RunAsync(host);
+
+        Assert.Equal(["oldshop:bills:2 customerId Eolent.Validation.UnknownValue"], result.Rejected.Select(static r => $"{r.LegacyId} {r.Field} {r.Code}"));
+        using var tenant = AmbientTenantContext.Use(TenantA);
+        await using var scope = host.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<LoadContext>();
+        Assert.Equal(left, (await db.Invoices.SingleAsync()).CustomerId);
+        Assert.Equal("Sales.Invoices.CustomerErased", (await db.Set<LoadMarkRow>().SingleAsync(m => m.Entity == "Sales.Invoice")).Code);
+    }
+
+    [Fact]
     public async Task A_change_made_while_the_run_is_at_work_is_not_overwritten()
     {
         await using var host = await HostAsync();

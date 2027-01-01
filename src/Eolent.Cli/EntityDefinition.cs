@@ -37,13 +37,13 @@ internal enum FieldType
 /// Whether only the module writes the field (<c>server</c>): it is left out of the create and change requests, their validators, the generated tests' sample bodies and the screens' forms,
 /// and it is in the answer (a booking's status, a supplier's reference, the last error).
 /// </param>
-/// <param name="ReadOnly">The API answers the value and takes none (a column of an imported table that the module or the other application writes): the web definition says so, and the screens show it and leave it off their forms.</param>
 /// <param name="Long">
 /// Whether it is long text (the type <c>text</c>): a string of its own limits, with a textarea on the form, that is no column of a list, never names a row and is no key.
 /// </param>
 /// <param name="Group">The title of the group of the field on the screens (<c>group=Billing address</c>), or null. Only the web definition reads it.</param>
 /// <param name="Sortable">Whether the list was asked to sort by it (<c>sortable</c>, <c>--sortable</c>).</param>
 /// <param name="Filterable">Whether the list was asked to filter by it (<c>filterable</c>, <c>--filterable</c>).</param>
+/// <param name="ReadOnly">The API answers the value and takes none (a column of an imported table that the module or the other application writes): the web definition says so, and the screens show it and leave it off their forms.</param>
 internal sealed record EntityField(string Name, FieldType Type, bool Required, int Length, int Precision, int Scale, string? Reference = null, IReadOnlyList<string>? Values = null, string? Default = null, bool Server = false, bool Long = false, string? Group = null, bool Sortable = false, bool Filterable = false, bool ReadOnly = false, bool Numbered = false)
 {
     /// <summary>Whether a client writes the field: it is in the create and change requests.</summary>
@@ -670,7 +670,7 @@ internal sealed partial record EntityDefinition(string Name, string Plural, IRea
         return words.ToString();
     }
 
-    private static bool IsCode(string text) => text.Length > 0 && char.IsAsciiLetterUpper(text[0]) && text.All(char.IsAsciiLetterOrDigit);
+    internal static bool IsCode(string text) => text.Length > 0 && char.IsAsciiLetterUpper(text[0]) && text.All(char.IsAsciiLetterOrDigit);
 
     private const int MaxLength = 4000;
 

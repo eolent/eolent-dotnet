@@ -231,6 +231,20 @@ namespace Eolent.Kernel.Data.Contract
                 product.Name = "Hot cocoa";
                 return await db.SaveChangesAsync();
             });
+
+            if (RulesAtCommit.Count > 0)
+            {
+                // A deleted row is no longer tracked when the commit is refused.
+                Assert.True(await Save("Mate", 7));
+                await Assert.ThrowsAsync<DatabaseRefusedException>(() => InScopeAsync(services, Bound, sp => sp.GetRequiredService<IUnitOfWork>().ExecuteInTransactionAsync(async cancellationToken =>
+                {
+                    var db = sp.GetRequiredService<ShopContextAccess>();
+                    db.Remove(await db.Stock.SingleAsync(s => s.Count == 7, cancellationToken));
+                    await db.SaveChangesAsync(cancellationToken);
+                    return true;
+                }, CancellationToken.None)));
+                Assert.Equal(1, await InTenantAsync(services, Bound, db => db.Stock.CountAsync(s => s.Count == 7)));
+            }
         }
 
         [Fact]

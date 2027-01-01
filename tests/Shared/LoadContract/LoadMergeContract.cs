@@ -31,9 +31,10 @@ public abstract partial class LoadContract
     private string MergeFile => Path.Combine(_folder, "merge.csv");
 
     // Two entries of one company and another one; each of the two has a bill.
+    private static Dictionary<string, object?> Company(int id, string name) => new() { ["id"] = id, ["code"] = $"C{id}", ["first"] = name };
+
     private void WriteCompanies()
     {
-        static Dictionary<string, object?> Company(int id, string name) => new() { ["id"] = id, ["code"] = $"C{id}", ["first"] = name };
         Write("clients", [Company(1, "Acme s.r.o."), Company(2, "ACME, sro"), Company(3, "Beta")]);
         var bills = new[] { Bill(1, 10, "INV-1"), Bill(2, 20, "INV-2") };
         bills[1]["client_id"] = 2;
@@ -43,8 +44,8 @@ public abstract partial class LoadContract
     private Task<LoadDuplicatesResult> DuplicatesAsync(Host host)
         => LoadRunner.DuplicatesAsync(host.Services, new LoadDuplicatesRequest { Mapping = LoadMapping.Parse(Merging), Source = new FolderLoadSource(_folder), TenantId = TenantA, MergeFile = MergeFile });
 
-    private Task<LoadResult> MergingRunAsync(Host host, string mapping = Merging, bool deleteGone = false)
-        => LoadRunner.RunAsync(host.Services, new LoadRequest { Mapping = LoadMapping.Parse(mapping), Source = new FolderLoadSource(_folder), TenantId = TenantA, Key = Key, MergeFile = MergeFile, DeleteGone = deleteGone, Confirm = static (_, _) => Task.FromResult(true) });
+    private Task<LoadResult> MergingRunAsync(Host host, string mapping = Merging, bool deleteGone = false, int batchSize = 10)
+        => LoadRunner.RunAsync(host.Services, new LoadRequest { Mapping = LoadMapping.Parse(mapping), Source = new FolderLoadSource(_folder), TenantId = TenantA, Key = Key, MergeFile = MergeFile, BatchSize = batchSize, DeleteGone = deleteGone, Confirm = static (_, _) => Task.FromResult(true) });
 
     private async Task ConfirmAllAsync()
     {
@@ -86,6 +87,22 @@ public abstract partial class LoadContract
     }
 
     [Fact]
+    public async Task A_merged_row_that_cannot_be_loaded_is_rejected_and_listed()
+    {
+        await using var host = await HostAsync();
+        WriteCompanies();
+        await DuplicatesAsync(host);
+        await ConfirmAllAsync();
+        Write("clients", [Company(1, "Acme s.r.o."), new() { ["id"] = 2, ["code"] = "C\u0000", ["first"] = "ACME, sro" }, Company(3, "Beta")]);
+
+        var run = await MergingRunAsync(host);
+
+        Assert.Equal((2, 0, 1), (run.Entries[0].Created, run.Entries[0].Merged, run.Entries[0].Rejected));
+        Assert.Equal([$"{Second} code"], run.Rejected.Select(static r => $"{r.LegacyId} {r.Field}"));
+        Assert.Equal([Second], (await CheckAsync(host, Merging)).Rejected.Select(static r => r.LegacyId));
+    }
+
+    [Fact]
     public async Task A_confirmed_group_becomes_one_record_with_the_children_of_all_and_every_key_in_the_map()
     {
         await using var host = await HostAsync();
@@ -107,9 +124,14 @@ public abstract partial class LoadContract
         Assert.Equal((Second, First), Assert.Single(report.Merged.Select(static m => (m.LegacyId, m.Into))));
         Assert.Equal(1, report.Counts[0].Merged);
 
+        // A record that several old rows stand for does not stop a plan of the unique values.
+        var plan = await LoadRunner.PlanAsync(host.Services, new LoadPlanRequest { Mapping = LoadMapping.Parse(Merging), Source = new FolderLoadSource(_folder), TenantId = TenantA, MergeFile = MergeFile });
+        Assert.Empty(plan.Repeated);
+
         // Again, and with the file gone: what is merged stays merged and writes nothing.
         File.Delete(MergeFile);
-        var again = await MergingRunAsync(host);
+        // One row a page: the merged rows of earlier runs are read page by page.
+        var again = await MergingRunAsync(host, batchSize: 1);
         Assert.Equal((2, 0, 1), (again.Entries[0].Unchanged, again.Entries[0].Updated, again.Entries[0].Merged));
         Assert.Equal(["C1 INV-1+INV-2", "C3"], await CompaniesAsync(host));
 
@@ -142,6 +164,28 @@ public abstract partial class LoadContract
 
         var billed = report.Sums.Single(static s => s.Check == "Billed");
         Assert.Equal(("30", "10", "-20", "-20"), (billed.Source, billed.Target, billed.Difference, billed.Merged));
+    }
+
+    [Fact]
+    public async Task A_reference_to_a_merged_row_whose_survivor_was_erased_says_so()
+    {
+        await using var host = await HostAsync();
+        Write("clients", [Company(1, "Acme s.r.o.")]);
+        Write("bills", []);
+        await RunAsync(host, mapping: Merging);
+        await ChangeAsync(host, static (services, _) =>
+            services.GetRequiredService<ILoadErasure>().ForgetAsync("Sales.Customer", Key.IdOf(TenantA, "Sales.Customer", First), default));
+        WriteCompanies();
+        await DuplicatesAsync(host);
+        await ConfirmAllAsync();
+        // The merged row is gone from the old data, so it got no tombstone of its own; a bill still names it.
+        Write("clients", [Company(1, "Acme s.r.o."), Company(3, "Beta")]);
+
+        var result = await MergingRunAsync(host);
+
+        Assert.Equal(
+            ["oldshop:bills:1 customerId Eolent.Load.ReferenceErased", "oldshop:bills:2 customerId Eolent.Load.ReferenceErased"],
+            result.Rejected.Select(static r => $"{r.LegacyId} {r.Field} {r.Code}").Order(StringComparer.Ordinal));
     }
 
     [Fact]

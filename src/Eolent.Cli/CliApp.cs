@@ -78,18 +78,22 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
             Adds a background job to a module (spec/jobs.md): its class in the Application layer (<Name> without dots + Job, implementing IJob), its registration and its manifest entry, with the run permission
             <Module>.Jobs.Run (<Module>.HostJobs.Run for a host job) that lets a person start it, unless --no-run-permission. <Name> is PascalCase segments, the module prefix added (Cnb.Load gives <Module>.Cnb.Load).
             Without --cron the job runs only when started. Calendars: workingDays, workingDays:CZ, workingDays:US or one the application registers. The host needs the jobs module (the command says so).
-        eolent db import --module <Name> [--provider postgresql|sqlserver] [--schema <schema>] [--connection <ENV_VARIABLE>] [--tables a,b,c] [--describe <names.json>] [--driver <Host.dll>]
-            Reads an existing database, without changing it, and writes the report import/<Name>.import.json (a person edits it; a repeat keeps the answers), import/<Name>.import.md and the adoption and rollback
+        eolent db import --module <Name> [--provider postgresql|sqlserver] [--schema <schema>] [--connection <ENV_VARIABLE>] [--tables a,b,c] [--describe <names.json>] [--driver <Host.dll>] [--for-load]
+            Reads an existing database, without changing it, says what changed since the last time (import/<Name>.changes.md) and writes the report import/<Name>.import.json (a person edits it; a repeat keeps the answers), import/<Name>.import.md and the adoption and rollback
             scripts, which a person reviews and runs. The connection string is read from the environment variable --connection names (EOLENT_DB_CONNECTION), or asked for without
-            echo; it is never an argument. --dry-run writes nothing and lists the files. SQL Server uses the driver of the built application (one that references Eolent.Kernel.Data.SqlServer).
+            echo; it is never an argument. --for-load reads for a load into an application of its own (`eolent load add`): no adoption or rollback script, and no question that only an adoption needs. --dry-run writes nothing and lists the files. SQL Server uses the driver of the built application (one that references Eolent.Kernel.Data.SqlServer).
         eolent load add [--source <name>] [--describe <names.json>]
             Makes the load project of the application (src/<App>.Load) and load/mapping.json with its checks from import/*.import.json (`eolent db import`), or from the description file alone, lists every gap in load/gaps.md
             and makes the load key (load/load-key.env, never committed). It never overwrites a file that exists.
-        eolent load plan|duplicates|run|check|close [--mapping <file>] [--tenant <id>] [--folder <folder>]; run: [--overwrite <Module.Entity>]... [--delete-gone] [--confirm-changes] [--reopen]; close: [--confirm]
+        eolent load plan|duplicates|run|check|close [--mapping <file>] [--tenant <id>] [--folder <folder>]; run: [--overwrite <Module.Entity>]... [--delete-gone] [--confirm-changes] [--reopen] [--history-retention-days <n>]; close: [--confirm]
             Runs the load project (spec/load.md, docs/load.md). APP_CONNECTION, EOLENT_LOAD_SOURCE and, for run, EOLENT_LOAD_KEY come from the environment. Nothing can be asked here: what needs a yes needs its option.
         eolent db import --module <Name> --generate [--prefix <Prefix>] [--external] [--host <Host.csproj>] [--ui] [--web <folder>]
             Generates, from the answered report alone, the module over the tables: entities with their lists, lookups and screen definitions, read-only unless the report switches writing on. Nothing is
-            generated while the report has open questions, and a module that exists is never rewritten. --ui also writes the screens of the entities into the web project (web/, or --web <folder>).
+            generated while the report has open questions. A second run writes what is new or changed and records it in import/<Name>.generated.json; a file that a person changed is never overwritten: it is named, with
+            the difference in import/<Name>.patch. --ui also writes the screens of the new entities into the web project (web/, or --web <folder>).
+        eolent db adopt --module <Name> [--rollback | --window] [--apply [--database <name>]] [--connection <ENV_VARIABLE>] [--driver <Host.dll>]
+            Shows the adoption script of the module (or the rollback, or SQL Server's blocking steps) with the server and the database it would run on; --apply runs it, after the name of the database is typed
+            (--database <name> where there is no terminal). It refuses a database that changed since the import, and records what it ran in import/<Name>.applied.json.
         eolent migrations add <Name> [--provider postgresql|sqlserver] [--host <Host.csproj>]
         eolent migrations apply [--host <Host.csproj>]
             Creates or applies an EF migration in the host project (needs: dotnet tool install --global dotnet-ef).
@@ -172,6 +176,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
             "web sync" => await WebSyncAsync(session, args).ConfigureAwait(false),
             "load add" => Check(args, ["source", "describe"], 2) ?? await LoadAdd.RunAsync(session, args).ConfigureAwait(false),
             "db import" => await DbImportAsync(session, args).ConfigureAwait(false),
+            "db adopt" => await DbAdoptAsync(session, args).ConfigureAwait(false),
             "migrations add" => await MigrationsAddAsync(session, args).ConfigureAwait(false),
             "migrations apply" => await MigrationsApplyAsync(session, args).ConfigureAwait(false),
             _ => "unknown command \"" + string.Join(' ', positional) + "\"",
@@ -982,13 +987,18 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
     /// </summary>
     private static async Task<bool> RestoreIfNeededAsync(Session session, string host)
     {
-        var assets = Path.Combine(Path.GetDirectoryName(host)!, "obj", "project.assets.json");
-        if (File.Exists(assets) && File.GetLastWriteTimeUtc(assets) >= File.GetLastWriteTimeUtc(host))
+        if (IsRestored(host))
         {
             return true;
         }
 
         return await session.RunAsync(Path.GetDirectoryName(host)!, "dotnet", "restore", host).ConfigureAwait(false);
+    }
+
+    private static bool IsRestored(string host)
+    {
+        var assets = Path.Combine(Path.GetDirectoryName(host)!, "obj", "project.assets.json");
+        return File.Exists(assets) && File.GetLastWriteTimeUtc(assets) >= File.GetLastWriteTimeUtc(host);
     }
 
     /// <summary>
@@ -1011,9 +1021,9 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
                 return (null, false);
             }
         }
-        else if (host is not null && !File.Exists(Path.Combine(Path.GetDirectoryName(host)!, "obj", "project.assets.json")))
+        else if (host is not null && !IsRestored(host))
         {
-            session.Next.Add("the host was never restored and a dry run restores nothing, so the paths of its installed add-ons were not checked: the real run checks them");
+            session.Next.Add("the host has no restore that is as new as its project file and a dry run restores nothing, so the paths of its installed add-ons were not fully checked: the real run checks them");
         }
 
         return (ServedPaths.Problem(root, host, moduleFolder, segment), true);

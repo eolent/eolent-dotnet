@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Time and peak memory of `check` and `duplicates` over a load of many records, on PostgreSQL in a container (Docker needed). About a minute.
-# Usage: build/measure-load.sh [rows]   (run from the repository root; the default is 1000000)
+# Time and peak memory of the commands of a load over a large old database, on PostgreSQL in a container (Docker needed).
+# Usage: build/measure-load.sh [invoices]   (run from the repository root; a tenth as many customers; the default is 100000)
 set -euo pipefail
 
-rows="${1:-1000000}"
+rows="${1:-100000}"
 project=tests/Eolent.Kernel.Data.PostgreSql.Tests
 out="$(mktemp)"
 trap 'rm -f "$out"' EXIT

@@ -30,13 +30,13 @@ public sealed class LoadCheckRequest
     /// <summary>The text of <c>load/accepted.json</c>: the differences a person has accepted, each with its reason. Null when there is no such file.</summary>
     public string? Accepted { get; init; }
 
-    /// <summary>The folder that gets <c>report.html</c> and <c>report.json</c>; null writes no file. The files hold personal data.</summary>
+    /// <summary>The folder that gets <c>report.html</c> and <c>report.json</c>; null writes no file, and then a pass is not recorded, so it does not count for a close. The files hold personal data.</summary>
     public string? ReportFolder { get; init; }
 
     /// <summary>The version of the application, for the report; the version of the load program when not given.</summary>
     public string? ApplicationVersion { get; init; }
 
-    /// <summary>False leaves nothing behind: the database does not learn of this check, so it does not count for a close.</summary>
+    /// <summary>False records no pass: the check does not count for a close. One that fails still takes an earlier pass away.</summary>
     public bool Record { get; init; } = true;
 }
 
@@ -65,7 +65,7 @@ public static partial class LoadRunner
 
     /// <summary>
     /// Compares the old data with the new (spec/load.md section 12) and gives the report. There is no tolerance: the check passes only when every difference of every check, every rejected row and every conflict of the
-    /// last run is zero or has its line among the accepted ones. It writes no record.
+    /// last run is zero or has its line among the accepted ones. It records a pass, which closing needs, only with <c>Record</c> set; a failure takes a pass away with or without it.
     /// </summary>
     /// <exception cref="LoadRefusedException">The mapping does not fit, no run has finished, or the accepted differences cannot be read.</exception>
     /// <exception cref="LoadFailedException">The check stopped.</exception>
@@ -88,13 +88,6 @@ public static partial class LoadRunner
             async prepared =>
             {
                 var report = await CompareAsync(services, request, prepared.Plan, prepared.Accepted, cancellationToken).ConfigureAwait(false);
-                if (request.ReportFolder is { } folder)
-                {
-                    LoadFiles.MakeFolder(folder);
-                    LoadFiles.Write(Path.Combine(folder, "report.json"), report.ToJson());
-                    LoadFiles.Write(Path.Combine(folder, "report.html"), LoadReportHtml.Write(report));
-                }
-
                 LogChecked(logger, report.Verdict);
                 return report;
             },
@@ -182,7 +175,7 @@ public static partial class LoadRunner
                     CheckedMappingFingerprint = outcome.Mapping == request.Mapping.Fingerprint ? null : request.Mapping.Fingerprint,
                     Source = new LoadReportSource(source, outcome.ReadAt),
                     SourceUserCanWrite = outcome.SourceUserCanWrite,
-                    Counts = [.. outcome.Counts.Select(static c => new LoadReportCounts(c.Entity, c.Table, c.Read, c.Created, c.Updated, c.Unchanged, c.Kept, c.Merged, c.Rejected, c.LeftOut, c.Deleted, c.Erased))],
+                    Counts = [.. outcome.Counts.Select(static c => new LoadReportCounts(c.Entity, c.Table, c.Read, c.Created, c.Updated, c.Unchanged, c.Kept, c.Merged, c.Rejected, c.LeftOut, c.Deleted, c.Erased, c.GoneAbsent, c.GoneLeftOut))],
                     Sums = sums,
                     Rejected = rejected,
                     Marked = [.. marks.Where(m => byRecord.ContainsKey((m.Entity, m.RecordId))).Select(m => new LoadReportMark(m.Entity, byRecord[(m.Entity, m.RecordId)], m.RecordId, m.Field, m.Code))
@@ -196,13 +189,30 @@ public static partial class LoadRunner
                     Samples = await SampleAsync(snapshot, db, lookup, plan, request.Mapping, cancellationToken).ConfigureAwait(false),
                 };
 
-                if (request.Record)
+                // A pass is recorded only when its report is written: close reads it, and a report that nobody has is no check. A check that passed and writes no file leaves the record as it was; one that failed takes a pass
+                // away, file or not. The run counts as not passed while the files are written.
+                var written = request.ReportFolder is not null;
+                if ((request.Record && written) || !passed)
                 {
                     state.CheckedRun = state.Run;
                     state.CheckedMapping = request.Mapping.Fingerprint;
-                    state.Passed = passed;
+                    state.Passed = false;
                     await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
                 }
+
+                if (request.ReportFolder is { } folder)
+                {
+                    LoadFiles.MakeFolder(folder);
+                    LoadFiles.Write(Path.Combine(folder, "report.json"), report.ToJson());
+                    LoadFiles.Write(Path.Combine(folder, "report.html"), LoadReportHtml.Write(report));
+                }
+
+                if (request.Record && written && passed)
+                {
+                    state.Passed = true;
+                    await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+                }
+
                 return report;
             }
         }
@@ -261,7 +271,7 @@ public static partial class LoadRunner
                     else
                     {
                         // Counted apart, so that it is seen and judged.
-                        old["(unreadable values)"] = old.GetValueOrDefault("(unreadable values)") + 1;
+                        old[Unreadable] = old.GetValueOrDefault(Unreadable) + 1;
                     }
                 }
             }
@@ -287,7 +297,14 @@ public static partial class LoadRunner
 
             var value = property?.GetValue(record);
             var group = property is null ? string.Empty : month ? Month(plan.TimeZone, value) : GroupText(value);
-            now[group] = now.GetValueOrDefault(group) + (check.Kind == "sum" ? Amount(field!.GetValue(record)) ?? 0 : stands.Rows);
+            var added = check.Kind == "sum" ? Amount(field!.GetValue(record)) : stands.Rows;
+            if (added is null)
+            {
+                // Counted apart, as on the old side.
+                now[Unreadable] = now.GetValueOrDefault(Unreadable) + 1;
+            }
+
+            now[group] = now.GetValueOrDefault(group) + (added ?? 0);
         }
 
         var groups = old.Keys.Union(now.Keys, comparer).Order(StringComparer.Ordinal).ToList();
@@ -298,6 +315,8 @@ public static partial class LoadRunner
 
         return ([.. groups.Select(g => (g, old.GetValueOrDefault(g), now.GetValueOrDefault(g), merged.GetValueOrDefault(g)))], others);
     }
+
+    private const string Unreadable = "(unreadable values)";
 
     private static decimal? Amount(object? value) => value switch
     {

@@ -288,8 +288,18 @@ public static partial class LoadRunner
                 var db = scope.ServiceProvider.GetRequiredService<EolentDbContext>();
                 foreach (var entity in entities)
                 {
-                    var map = (await db.Set<LoadMapRow>().AsNoTracking().Where(r => r.Entity == entity).ToListAsync(cancellationToken).ConfigureAwait(false))
-                        .Where(r => r.LegacyId.StartsWith(prefix, StringComparison.Ordinal)).ToDictionary(static r => r.LegacyId, StringComparer.Ordinal);
+                    // Only the rows that the file names and those that are merged: not the whole map of the entity.
+                    var named = confirmed.Where(c => c.Key.Entity == entity).SelectMany(static c => new[] { c.Key.LegacyId, c.Value }).Where(id => id.StartsWith(prefix, StringComparison.Ordinal))
+                        .Select(LegacyIds.Sha256).Distinct(StringComparer.Ordinal);
+                    var map = new Dictionary<string, LoadMapRow>(StringComparer.Ordinal);
+                    foreach (var keys in named.Chunk(request.BatchSize))
+                    {
+                        foreach (var row in (await MapAsync(db, entity, keys, cancellationToken).ConfigureAwait(false)).Values)
+                        {
+                            map[row.LegacyId] = row;
+                        }
+                    }
+
                     foreach (var ((_, merged), survivor) in confirmed.Where(c => c.Key.Entity == entity))
                     {
                         if (map.TryGetValue(merged, out var apart) && apart.State != "merged")
@@ -306,14 +316,32 @@ public static partial class LoadRunner
                         _into[(entity, merged)] = survivor;
                     }
 
-                    // What is merged stays merged, whatever the file says now.
-                    var creators = map.Values.Where(static r => r.State != "merged").GroupBy(static r => r.NewId).ToDictionary(static g => g.Key, static g => g.Min(r => r.LegacyId)!);
-                    foreach (var row in map.Values.Where(static r => r.State == "merged"))
+                    // What is merged stays merged, whatever the file says now. Page by page: the merged rows are as many as the old data has duplicates.
+                    var after = string.Empty;
+                    while (true)
                     {
-                        if (creators.TryGetValue(row.NewId, out var survivor))
+                        var page = await db.Set<LoadMapRow>().AsNoTracking()
+                            .Where(r => r.Entity == entity && r.State == "merged" && r.LegacyId.StartsWith(prefix) && r.LegacyKey.CompareTo(after) > 0)
+                            .OrderBy(static r => r.LegacyKey).Take(request.BatchSize).ToListAsync(cancellationToken).ConfigureAwait(false);
+                        // Compared here too: a database may compare text without case.
+                        var already = page.Where(r => r.LegacyId.StartsWith(prefix, StringComparison.Ordinal)).ToList();
+                        var ids = already.Select(static r => r.NewId).Distinct().ToList();
+                        var rows = await db.Set<LoadMapRow>().AsNoTracking().Where(r => r.Entity == entity && r.State != "merged" && ids.Contains(r.NewId)).ToListAsync(cancellationToken).ConfigureAwait(false);
+                        var creators = rows.Where(r => r.LegacyId.StartsWith(prefix, StringComparison.Ordinal)).GroupBy(static r => r.NewId).ToDictionary(static g => g.Key, static g => g.Min(static r => r.LegacyId)!);
+                        foreach (var row in already)
                         {
-                            _into[(entity, row.LegacyId)] = survivor;
+                            if (creators.TryGetValue(row.NewId, out var survivor))
+                            {
+                                _into[(entity, row.LegacyId)] = survivor;
+                            }
                         }
+
+                        if (page.Count < request.BatchSize)
+                        {
+                            break;
+                        }
+
+                        after = page[^1].LegacyKey;
                     }
                 }
             }
@@ -335,18 +363,20 @@ public static partial class LoadRunner
                     var db = scope.ServiceProvider.GetRequiredService<EolentDbContext>();
                     var keys = chunk.SelectMany(m => new[] { m.Row.LegacyKey!, LegacyIds.Sha256(_into[(entity, m.Row.LegacyId!)]) }).ToList();
                     var map = await MapAsync(db, entity, keys, cancellationToken).ConfigureAwait(false);
-                    var erased = (await db.Set<LoadTombstoneRow>().AsNoTracking().Where(t => t.Entity == entity && keys.Contains(t.LegacyKey)).Select(static t => t.LegacyKey)
-                        .ToListAsync(cancellationToken).ConfigureAwait(false)).ToHashSet(StringComparer.Ordinal);
+                    // The old rows that were erased, each with the record the erasure left behind.
+                    var erased = await db.Set<LoadTombstoneRow>().AsNoTracking().Where(t => t.Entity == entity && keys.Contains(t.LegacyKey))
+                        .ToDictionaryAsync(static t => t.LegacyKey, static t => t.RecordId, StringComparer.Ordinal, cancellationToken).ConfigureAwait(false);
                     foreach (var (entry, row, result) in chunk)
                     {
                         var survivor = _into[(entity, row.LegacyId!)];
                         var survivorKey = LegacyIds.Sha256(survivor);
-                        if (erased.Contains(row.LegacyKey!) || erased.Contains(survivorKey))
+                        if (erased.ContainsKey(row.LegacyKey!) || erased.ContainsKey(survivorKey))
                         {
                             // A row that is the same as an erased one is erased too.
-                            if (erased.Add(row.LegacyKey!))
+                            var left = erased.GetValueOrDefault(survivorKey);
+                            if (erased.TryAdd(row.LegacyKey!, left))
                             {
-                                db.Add(new LoadTombstoneRow { Entity = entity, LegacyKey = row.LegacyKey! });
+                                db.Add(new LoadTombstoneRow { Entity = entity, LegacyKey = row.LegacyKey!, RecordId = left });
                             }
 
                             result.Erased++;

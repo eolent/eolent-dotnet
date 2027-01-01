@@ -61,3 +61,7 @@ With **your own provider**: `Authentication:Authority` is its issuer URL and `Au
 
 <!--#endif-->
 <!--#endif-->
+
+The host listens on port 5000, which macOS uses for AirPlay. When it is taken, set `ASPNETCORE_URLS=http://localhost:5080` for the host and `EOLENT_API_URL` to the same for `npm run dev` of the web project.
+
+Screens over the database of another application (`eolent db import`): [the guide from start to end](https://github.com/eolent/eolent-dotnet/blob/main/docs/database-first.md).

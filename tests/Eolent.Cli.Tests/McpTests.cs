@@ -160,7 +160,10 @@ public sealed class McpTests : IDisposable
 
             Assert.Equal(File.ReadAllText(approved), text);
             Assert.DoesNotContain(tools, static t => t.Name == "apply_migrations");
-            Assert.Equal(20, tools.Count);
+            Assert.Equal(22, tools.Count);
+            // Neither database tool takes a connection string or the name that confirms a run, and there is none that applies.
+            Assert.All(tools.Where(static t => t.Name is "import_database" or "show_adoption"), static t => Assert.DoesNotContain(
+                t.ProtocolTool.InputSchema.GetProperty("properties").EnumerateObject().Select(static p => p.Name), static n => n is "apply" or "database" or "connectionString"));
             // The request fields of an action are plain values: no reference, codes, default or server, and no secret among the types.
             var request = snapshot.Single(static t => t!["name"]!.GetValue<string>() == "add_action")!["inputSchema"]!["properties"]!["request"]!["items"]!;
             Assert.Equal(["name", "type", "required", "length", "precision", "scale"], request["properties"]!.AsObject().Select(static p => p.Key).ToArray());
@@ -182,6 +185,35 @@ public sealed class McpTests : IDisposable
         finally
         {
             await stopAgain();
+        }
+    }
+
+    [Fact]
+    public async Task The_database_tools_ask_nobody_and_keep_their_paths_in_the_servers_folder()
+    {
+        var (client, stop) = await ConnectAsync();
+        try
+        {
+            // The variable is not set: the server's input is the protocol's, so nothing is read from it.
+            var unset = await client.CallToolAsync("import_database", new Dictionary<string, object?> { ["module"] = "Shop", ["connection"] = "EOLENT_TEST_NOT_SET" });
+            Assert.True(unset.IsError);
+            Assert.Contains("set the environment variable EOLENT_TEST_NOT_SET", Text(unset), StringComparison.Ordinal);
+
+            var outside = await client.CallToolAsync("import_database", new Dictionary<string, object?> { ["module"] = "Shop", ["provider"] = "sqlserver", ["driver"] = "../elsewhere/Host.dll" });
+            Assert.True(outside.IsError);
+            Assert.Contains("driver has to lie in the folder", Text(outside), StringComparison.Ordinal);
+            var shownOutside = await client.CallToolAsync("show_adoption", new Dictionary<string, object?> { ["module"] = "Shop", ["driver"] = "/tmp/Host.dll" });
+            Assert.True(shownOutside.IsError);
+            Assert.Contains("driver has to lie in the folder", Text(shownOutside), StringComparison.Ordinal);
+
+            var none = await client.CallToolAsync("show_adoption", new Dictionary<string, object?> { ["module"] = "Shop" });
+            Assert.True(none.IsError);
+            Assert.Contains("[tool: import_database]", Text(none), StringComparison.Ordinal);
+            Assert.False(Directory.Exists(Path.Combine(_root, "import")));
+        }
+        finally
+        {
+            await stop();
         }
     }
 
