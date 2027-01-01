@@ -3,8 +3,9 @@
 # module with Identity:AutoProvision OFF (the first administrator by the invitation of Tenants:Bootstrap, a second user by an invitation from the administrator), answers GET /api/v1/me/access, and keeps two
 # tenants apart. A host operator creates the second tenant and add-tenant.sh gives it an organisation with that tenant's id.
 # It creates the organisation Globex, so it needs a stack that has not run it before (`up.sh reset`, `up.sh`, `bootstrap.sh`): a second run is refused by add-tenant.sh because the claim target has bound Globex to the first run's tenant.
-# Usage: build/check-reference-idp-e2e.sh   (from the repository root, after `dotnet build Eolent.sln -c Release`, with deploy/reference-idp/up.sh and bootstrap.sh done; Docker for a PostgreSQL)
+# Usage: build/check-reference-idp-e2e.sh   (from the repository root; it builds Release first, with deploy/reference-idp/up.sh and bootstrap.sh done; Docker for a PostgreSQL)
 set -euo pipefail
+"$(dirname "$0")/build-release.sh"
 
 root="$(pwd)"
 idp="$root/deploy/reference-idp"

@@ -122,6 +122,8 @@ public abstract class EolentDbContext : DbContext
         configurationBuilder.Conventions.Add(static _ => new SoftDeleteModelConvention());
         configurationBuilder.Conventions.Add(static _ => new VersionModelConvention());
         configurationBuilder.Conventions.Add(_ => new BoundTenantModelConvention(this, _catalog));
+        var sqlServer = Database.ProviderName?.Contains("SqlServer", StringComparison.Ordinal) == true;
+        configurationBuilder.Conventions.Add(_ => new ExactTextMapping.Convention(sqlServer));
     }
 
     // Work that needs the numbers of the save (an event whose data carries a document number): run once the counters are taken and before the rows are written, in the same transaction.
@@ -135,6 +137,12 @@ public abstract class EolentDbContext : DbContext
         }
     }
 
+    // Whether a save since the unit of work began wrote a row of an imported entity. A deleted row leaves the change tracker, so a rule that is checked only at the commit could not be traced to it otherwise.
+    internal bool WroteImported { get; set; }
+
+    private void RecordImportedWrites()
+        => WroteImported = WroteImported || ChangeTracker.Entries().Any(static e => e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted && e.Metadata.FindAnnotation(BoundTenantModelExtensions.Module) is not null);
+
     /// <inheritdoc />
     public override int SaveChanges(bool acceptAllChangesOnSuccess)
     {
@@ -147,6 +155,7 @@ public abstract class EolentDbContext : DbContext
         EnforceMoneyScale();
         StampVersions();
         CheckLoadedRecords();
+        RecordImportedWrites();
         if (NumberRequests().Count > 0)
         {
             // The counters are taken inside an asynchronous transaction with the save; a synchronous save would have to block on it.
@@ -188,6 +197,7 @@ public abstract class EolentDbContext : DbContext
         EnforceMoneyScale();
         StampVersions();
         CheckLoadedRecords();
+        RecordImportedWrites();
         return SaveWithMappedRetryAsync(acceptAllChangesOnSuccess, cancellationToken);
     }
 

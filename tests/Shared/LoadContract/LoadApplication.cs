@@ -205,6 +205,8 @@ public sealed class Switches
     public Func<IServiceProvider, Guid, Task>? BeforeUpdate { get; set; }
 
     public Func<IServiceProvider, Guid, Task>? BeforeDelete { get; set; }
+
+    public Func<IServiceProvider, Guid, Task>? AfterDelete { get; set; }
 }
 
 // The users of the tenants, as the identity module of an application knows them.
@@ -257,7 +259,7 @@ internal sealed class SalesModule : IEolentModule
             { "name": "Sales.Projects.ReadAll", "description": "Read all projects." },
             { "name": "Sales.Projects.WriteAll", "description": "Change all projects." }
           ],
-          "entities": [{ "name": "Customer", "softDelete": true }, { "name": "Invoice" },
+          "entities": [{ "name": "Customer", "softDelete": true, "sensitiveProperties": ["note"] }, { "name": "Invoice" },
             { "name": "Deal", "recordAccess": { "rule": "person", "readAll": "Sales.Deals.ReadAll", "writeAll": "Sales.Deals.WriteAll" } },
             { "name": "Project", "recordAccess": { "rule": "person", "readAll": "Sales.Projects.ReadAll", "writeAll": "Sales.Projects.WriteAll" } }],
           "events": [{ "name": "sales.customer.created", "direction": "publishes", "entity": "Customer" }] }
@@ -273,7 +275,7 @@ internal sealed class SalesModule : IEolentModule
 
 internal static class SalesWriters
 {
-    public static void AddSalesWriters(this IServiceCollection services, bool updates = true)
+    public static void AddSalesWriters(this IServiceCollection services, bool updates = true, bool deletesInvoices = false, bool resolvesErased = false)
     {
         services.AddEolentLoadWriter(new LoadWriter<CreateCustomer>
         {
@@ -290,7 +292,7 @@ internal static class SalesWriters
                 return Task.CompletedTask;
             },
         });
-        services.AddEolentLoadWriter(new LoadWriter<CreateInvoice> { Module = "sales", Entity = "Invoice", RecordType = typeof(Invoice), MayMark = ["Sales.Invoices.NegativeTotal"], Create = CreateInvoiceAsync });
+        services.AddEolentLoadWriter(new LoadWriter<CreateInvoice> { Module = "sales", Entity = "Invoice", RecordType = typeof(Invoice), MayMark = ["Sales.Invoices.NegativeTotal", "Sales.Invoices.CustomerErased"], ResolvesErased = resolvesErased ? ["customerId"] : [], MayLeaveOut = ["Sales.Invoices.NothingToBill"], Create = CreateInvoiceAsync, Delete = deletesInvoices ? DeleteInvoiceAsync : null });
         services.AddEolentLoadWriter(new LoadWriter<CreateDeal> { Module = "sales", Entity = "Deal", RecordType = typeof(Deal), Create = CreateDealAsync, Delete = DeleteDealAsync });
         services.AddEolentLoadWriter(new LoadWriter<CreateProject>
         {
@@ -389,6 +391,13 @@ internal static class SalesWriters
         await services.GetRequiredService<IUnitOfWork>().CommitAsync(cancellationToken);
     }
 
+    public static async Task DeleteInvoiceAsync(IServiceProvider services, Guid id, CancellationToken cancellationToken)
+    {
+        var db = services.GetRequiredService<LoadContext>();
+        db.Invoices.Remove(await db.Invoices.SingleAsync(i => i.Id == id, cancellationToken));
+        await services.GetRequiredService<IUnitOfWork>().CommitAsync(cancellationToken);
+    }
+
     public static async Task DeleteDealAsync(IServiceProvider services, Guid id, CancellationToken cancellationToken)
     {
         var db = services.GetRequiredService<LoadContext>();
@@ -426,6 +435,10 @@ internal static class SalesWriters
 
         db.Projects.Remove(project);
         await services.GetRequiredService<IUnitOfWork>().CommitAsync(cancellationToken);
+        if (services.GetRequiredService<Switches>().AfterDelete is { } after)
+        {
+            await after(services, id);
+        }
     }
 
     public static async Task<Guid> CreateDealAsync(IServiceProvider services, CreateDeal request, LoadRecord record, CancellationToken cancellationToken)
@@ -453,6 +466,17 @@ internal static class SalesWriters
         if (request.Total > 1_000_000)
         {
             record.Mark("Sales.Invoices.TooLarge", "total");
+        }
+
+        if (record.RefersToErased("customerId"))
+        {
+            record.Mark("Sales.Invoices.CustomerErased", "customerId");
+        }
+
+        // Nothing to write; and a code that the writer does not name.
+        if (request.Total == 0)
+        {
+            record.LeaveOut(request.Number == "INV-2" ? "Sales.Invoices.Empty" : "Sales.Invoices.NothingToBill");
         }
 
         var db = services.GetRequiredService<LoadContext>();

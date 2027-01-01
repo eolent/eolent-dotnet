@@ -6,8 +6,9 @@
 # nothing reads them here) and the second tenant of the conformance suite (TenantProvisioner.EnsureAsync needs a database).
 # The `template` mode proves the same for an application that `eolent new --auth own` generates: nothing is changed by hand, so the check says what the template must have (no identity provider settings anywhere, the grant store,
 # the signing key and its development value, the deployment kit with TOKENS_SIGNINGKEY), then builds it and runs the same manifest, token and key checks; with Docker it also renders the compose file and shows that the kit refuses a missing key.
-# Usage: build/check-own-tokens.sh [recipe|template]   (from the repository root, after a restore and a build; recipe is the default)
+# Usage: build/check-own-tokens.sh [recipe|template]   (from the repository root; it builds Release first; recipe is the default)
 set -euo pipefail
+"$(dirname "$0")/build-release.sh"
 
 mode="${1:-recipe}"
 [[ "$mode" == recipe || "$mode" == template ]] || { echo "Unknown mode: $mode. Usage: build/check-own-tokens.sh [recipe|template]" >&2; exit 2; }
