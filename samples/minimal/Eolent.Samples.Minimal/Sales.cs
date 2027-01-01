@@ -513,8 +513,8 @@ namespace Eolent.Samples.Minimal
             var errors = new List<ValidationItem>();
             var input = context.Request.ReadRecord<DocumentInput>(body, errors);
             var sent = context.Request.ReadLines<LineInput>(body, limit, nullIsNone: true, errors) ?? [];
+            await CheckWidgetAsync(db, input.WidgetId, errors, context.RequestAborted).ConfigureAwait(false);
             var set = Check(input, sent, Array.Empty<TLine>(), errors);
-            await CheckWidgetAsync(db, input.WidgetId, context.RequestAborted).ConfigureAwait(false);
 
             var now = time.GetUtcNow();
             var record = new TRecord { Id = ids.NewId(), Title = input.Title!, Note = input.Note, AccountNumber = input.AccountNumber, WidgetId = input.WidgetId, CreatedAt = now, UpdatedAt = now };
@@ -560,14 +560,14 @@ namespace Eolent.Samples.Minimal
                 Named(body, "widgetId") is null ? record.WidgetId : patch.WidgetId);
             var sent = context.Request.ReadLines<LineInput>(body, limit, nullIsNone: false, errors);
             var existing = await LinesAsync(db, kind, record.Id, context.RequestAborted).ConfigureAwait(false);
+            if (input.WidgetId != record.WidgetId)
+            {
+                await CheckWidgetAsync(db, input.WidgetId, errors, context.RequestAborted).ConfigureAwait(false);
+            }
+
             var set = Check(input, sent, existing, errors);
 
             record.Title = input.Title!;
-            if (input.WidgetId != record.WidgetId)
-            {
-                await CheckWidgetAsync(db, input.WidgetId, context.RequestAborted).ConfigureAwait(false);
-            }
-
             record.Note = input.Note;
             record.AccountNumber = input.AccountNumber;
             record.WidgetId = input.WidgetId;
@@ -578,11 +578,11 @@ namespace Eolent.Samples.Minimal
             return Results.Ok(Show(record, lines));
         }
 
-        private static async Task CheckWidgetAsync(SampleContext db, Guid? widgetId, CancellationToken cancellationToken)
+        private static async Task CheckWidgetAsync(SampleContext db, Guid? widgetId, List<ValidationItem> errors, CancellationToken cancellationToken)
         {
             if (widgetId is { } id && !await db.HasRecordAsync<Widget>(id, cancellationToken).ConfigureAwait(false))
             {
-                throw new EolentValidationException([ValidationItem.InvalidParameter("widgetId")]);
+                errors.Add(ValidationItem.InvalidParameter("widgetId"));
             }
         }
 
