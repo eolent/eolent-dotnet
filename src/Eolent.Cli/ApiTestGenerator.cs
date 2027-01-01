@@ -192,7 +192,7 @@ internal static class ApiTestGenerator
                 private static async Task<Guid> CreateAsync(@Module@ApiHost host, Guid subject, Guid tenant)
                 {
             {{referred}}        using var client = host.Client(subject, tenant);
-                    using var response = await client.PostAsync(new Uri("/api/v1/@plural@", UriKind.Relative), @Module@ApiHost.Json(new Dictionary<string, object?> { {{Body(null)}} }));
+                    using var response = await client.PostAsync(new Uri("/api/v1/@segment@", UriKind.Relative), @Module@ApiHost.Json(new Dictionary<string, object?> { {{Body(null)}} }));
                     Assert.Equal(HttpStatusCode.Created, response.StatusCode);
                     return (await @Module@ApiHost.ReadAsync(response)).GetProperty("id").GetGuid();
                 }
@@ -218,7 +218,7 @@ internal static class ApiTestGenerator
                     var tenant = @Module@ApiHost.TenantA;
                     var foreign = await Add{{references[0].Reference}}Async(host, @Module@ApiHost.TenantB);
             {{referred}}        using var client = host.Client(@Module@ApiHost.AdminA, tenant);
-                    using var response = await client.PostAsync(new Uri("/api/v1/@plural@", UriKind.Relative), @Module@ApiHost.Json(new Dictionary<string, object?> { {{Body("foreign")}} }));
+                    using var response = await client.PostAsync(new Uri("/api/v1/@segment@", UriKind.Relative), @Module@ApiHost.Json(new Dictionary<string, object?> { {{Body("foreign")}} }));
                     Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
                     var problem = await @Module@ApiHost.ReadAsync(response);
                     Assert.Equal("Eolent.Validation", problem.GetProperty("code").GetString());
@@ -238,16 +238,58 @@ internal static class ApiTestGenerator
                     await using var host = new @Module@ApiHost();
                     var tenant = @Module@ApiHost.TenantA;
             {{referred}}        using var client = host.Client(@Module@ApiHost.AdminA, tenant);
-                    using var response = await client.PostAsync(new Uri("/api/v1/@plural@", UriKind.Relative), @Module@ApiHost.Json(new Dictionary<string, object?> { {{Body(null)}} }));
+                    using var response = await client.PostAsync(new Uri("/api/v1/@segment@", UriKind.Relative), @Module@ApiHost.Json(new Dictionary<string, object?> { {{Body(null)}} }));
                     Assert.Equal(HttpStatusCode.Created, response.StatusCode);
                     var created = await response.Content.ReadAsStringAsync();
                     var shown = await @Module@ApiHost.ReadAsync(response);
-                    using var list = await client.GetAsync(new Uri("/api/v1/@plural@", UriKind.Relative));
+                    using var list = await client.GetAsync(new Uri("/api/v1/@segment@", UriKind.Relative));
                     var listed = await list.Content.ReadAsStringAsync();
             {{string.Concat(secrets.Select(static f => $"        Assert.True(shown.GetProperty(\"{f.Wire}IsSet\").GetBoolean());\n        Assert.False(shown.TryGetProperty(\"{f.Wire}\", out _));\n        Assert.DoesNotContain({f.Sample}, created, StringComparison.Ordinal);\n        Assert.DoesNotContain({f.Sample}, listed, StringComparison.Ordinal);\n"))}}        await host.InTenantAsync(tenant, context =>
                     {
                         var row = context.Set<@Entity@>().Single();
             {{string.Concat(secrets.Select(static f => $"            Assert.DoesNotContain({f.Sample}, row.{f.Name}, StringComparison.Ordinal);\n"))}}        });
+                }
+
+            """
+            : string.Empty;
+        // Three rows with the same name: a search has more matches than the page, so it must say where the next page starts (never cut without a nextCursor), in the default order and in a sort.
+        var searchTest = entity.Create && !entity.Lookup && entity.Key is null && entity.Display is { } named
+            ? $$"""
+
+                [Fact]
+                public async Task A_search_with_more_matches_than_the_limit_is_paged()
+                {
+                    await using var host = new @Module@ApiHost();
+                    var expected = new List<Guid>();
+                    for (var i = 0; i < 3; i++)
+                    {
+                        expected.Add(await CreateAsync(host, @Module@ApiHost.AdminA, @Module@ApiHost.TenantA));
+                    }
+
+                    using var client = host.Client(@Module@ApiHost.AdminA, @Module@ApiHost.TenantA);
+                    var search = "/api/v1/@segment@?limit=2&includeTotal=true{{(EntityDefinition.CanSort(named) ? $"&sort={named.Wire}" : string.Empty)}}&q=" + Uri.EscapeDataString({{named.Sample}});
+                    using var first = await client.GetAsync(new Uri(search, UriKind.Relative));
+                    Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+                    var page = await @Module@ApiHost.ReadAsync(first);
+                    Assert.Equal(3, page.GetProperty("totalCount").GetInt32());
+                    Assert.Equal(2, page.GetProperty("items").GetArrayLength());
+                    using var second = await client.GetAsync(new Uri(search + "&cursor=" + Uri.EscapeDataString(page.GetProperty("nextCursor").GetString()!), UriKind.Relative));
+                    Assert.Equal(HttpStatusCode.OK, second.StatusCode);
+                    var rest = await @Module@ApiHost.ReadAsync(second);
+                    var found = new List<Guid>();
+                    foreach (var item in page.GetProperty("items").EnumerateArray())
+                    {
+                        found.Add(item.GetProperty("id").GetGuid());
+                    }
+
+                    foreach (var item in rest.GetProperty("items").EnumerateArray())
+                    {
+                        found.Add(item.GetProperty("id").GetGuid());
+                    }
+
+                    found.Sort();
+                    expected.Sort();
+                    Assert.Equal(expected, found);
                 }
 
             """
@@ -271,7 +313,7 @@ internal static class ApiTestGenerator
                 {
                     await using var host = new @Module@ApiHost();
                     var id = await CreateAsync(host, @Module@ApiHost.AdminA, @Module@ApiHost.TenantA);
-                    var row = new Uri($"/api/v1/@plural@/{id}", UriKind.Relative);
+                    var row = new Uri($"/api/v1/@segment@/{id}", UriKind.Relative);
                     using var a = host.Client(@Module@ApiHost.AdminA, @Module@ApiHost.TenantA);
                     using (var own = await a.GetAsync(row))
                     {
@@ -284,7 +326,7 @@ internal static class ApiTestGenerator
                         Assert.Equal(HttpStatusCode.NotFound, read.StatusCode);
                     }
 
-                    using (var list = await b.GetAsync(new Uri("/api/v1/@plural@", UriKind.Relative)))
+                    using (var list = await b.GetAsync(new Uri("/api/v1/@segment@", UriKind.Relative)))
                     {
                         Assert.Equal(HttpStatusCode.OK, list.StatusCode);
                         Assert.Equal(0, (await @Module@ApiHost.ReadAsync(list)).GetProperty("items").GetArrayLength());
@@ -307,18 +349,19 @@ internal static class ApiTestGenerator
                 {
                     await using var host = new @Module@ApiHost();
                     using var client = host.Client(@Module@ApiHost.NoRoleA, @Module@ApiHost.TenantA);
-                    using (var list = await client.GetAsync(new Uri("/api/v1/@plural@", UriKind.Relative)))
+                    using (var list = await client.GetAsync(new Uri("/api/v1/@segment@", UriKind.Relative)))
                     {
                         Assert.Equal(HttpStatusCode.Forbidden, list.StatusCode);
                     }
             @CreateBegin@
 
-                    using var create = await client.PostAsync(new Uri("/api/v1/@plural@", UriKind.Relative), @Module@ApiHost.Json(new Dictionary<string, object?>()));
+                    using var create = await client.PostAsync(new Uri("/api/v1/@segment@", UriKind.Relative), @Module@ApiHost.Json(new Dictionary<string, object?>()));
                     Assert.Equal(HttpStatusCode.Forbidden, create.StatusCode);
             @CreateEnd@
                 }
             {{foreignTest.TrimEnd('\n')}}
             {{secretTest.TrimEnd('\n')}}
+            {{searchTest.TrimEnd('\n')}}
             @LookupBegin@
 
                 [Fact]
@@ -332,12 +375,12 @@ internal static class ApiTestGenerator
                         context.Set<@Entity@>().Add(new @Entity@ { Id = Guid.CreateVersion7(), Name = "First", Code = "First", SortOrder = 10, CreatedAt = now, UpdatedAt = now });
                     });
                     using var client = host.Client(@Module@ApiHost.AdminA, @Module@ApiHost.TenantA);
-                    using var first = await client.GetAsync(new Uri("/api/v1/@plural@?sort=sortOrder&limit=1", UriKind.Relative));
+                    using var first = await client.GetAsync(new Uri("/api/v1/@segment@?sort=sortOrder&limit=1", UriKind.Relative));
                     Assert.Equal(HttpStatusCode.OK, first.StatusCode);
                     var page = await @Module@ApiHost.ReadAsync(first);
                     Assert.Equal("First", page.GetProperty("items")[0].GetProperty("name").GetString());
                     var cursor = Uri.EscapeDataString(page.GetProperty("nextCursor").GetString()!);
-                    using var second = await client.GetAsync(new Uri($"/api/v1/@plural@?sort=sortOrder&limit=1&cursor={cursor}", UriKind.Relative));
+                    using var second = await client.GetAsync(new Uri($"/api/v1/@segment@?sort=sortOrder&limit=1&cursor={cursor}", UriKind.Relative));
                     Assert.Equal("Second", (await @Module@ApiHost.ReadAsync(second)).GetProperty("items")[0].GetProperty("name").GetString());
                 }
             @LookupEnd@

@@ -30,6 +30,9 @@ public sealed class ManifestOperationsTests
     // register in Services what your handlers ask for (a stub is enough, nothing is called), for example services.AddSingleton<IAuditTrail>(...).
     private static void Services(IServiceCollection services) => services.AddEolentListQueries();
 
+    // Only the endpoints are read here. In Development, which a shell may have set for the host, the builder would check that every service can be built, and this host has no database.
+    private static WebApplicationBuilder Builder() => WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
+
     [Fact]
     public void The_manifest_lists_exactly_the_operations_the_endpoints_declare()
     {
@@ -37,7 +40,7 @@ public sealed class ManifestOperationsTests
         // module.json may not load at all (an operation that names a permission you removed), and the rewrite is what repairs it.
         if (Environment.GetEnvironmentVariable("EOLENT_UPDATE_MANIFESTS") == "1")
         {
-            var bare = WebApplication.CreateBuilder();
+            var bare = Builder();
             bare.Services.AddEolent(static _ => { });
             new ModuleNameModule().ConfigureServices(bare.Services);
             Services(bare.Services);
@@ -50,7 +53,7 @@ public sealed class ManifestOperationsTests
             }
         }
 
-        var builder = WebApplication.CreateBuilder();
+        var builder = Builder();
         builder.Services.AddEolent(b => b.AddModule(new ModuleNameModule()));
         Services(builder.Services);
         using var app = builder.Build();

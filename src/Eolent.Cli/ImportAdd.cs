@@ -244,7 +244,9 @@ public sealed partial class CliApp
         }
 
         const string Commit = "        _store.Add(entity);\n        await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);\n";
-        var method = Regex.Match(code, $@"\bCreateAsync\(\s*Create{entity}\s+(?<request>\w+)\s*,", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+        // An entity with a loading operation commits in AddAsync, which its CreateAsync calls.
+        var method = Regex.Match(code, $@"\bAddAsync\(\s*Create{entity}\s+(?<request>\w+)\s*,", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+        method = method.Success ? method : Regex.Match(code, $@"\bCreateAsync\(\s*Create{entity}\s+(?<request>\w+)\s*,", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
         var at = method.Success ? code.IndexOf(Commit, method.Index, StringComparison.Ordinal) : -1;
         var next = method.Success ? code.IndexOf("\n    }\n", method.Index, StringComparison.Ordinal) : -1;
 
@@ -367,19 +369,22 @@ public sealed partial class CliApp
             session.WriteFile(path, Add("{}"));
         }
 
-        EditImport(session, files.PathOf($"{ns}.Api/{ns}.Api.csproj"), "embed the texts of the module", csproj =>
-        {
-            if (csproj.Contains("Include=\"i18n", StringComparison.Ordinal))
-            {
-                return csproj;
-            }
+        EditImport(session, files.PathOf($"{ns}.Api/{ns}.Api.csproj"), "embed the texts of the module", EmbedTexts);
+    }
 
-            const string Item = "  <ItemGroup>\n    <EmbeddedResource Include=\"i18n\\**\\*.json\" LogicalName=\"i18n/%(RecursiveDir)%(Filename)%(Extension)\" />\n  </ItemGroup>\n\n";
-            var end = csproj.LastIndexOf("</Project>", StringComparison.Ordinal);
-            return end < 0
-                ? throw new InvalidOperationException("no </Project>; embed the texts by hand: <EmbeddedResource Include=\"i18n\\**\\*.json\" LogicalName=\"i18n/%(RecursiveDir)%(Filename)%(Extension)\" />")
-                : csproj.Insert(end, Item);
-        });
+    /// <summary>The Api project of a module with the lines that embed its texts; unchanged when it embeds them already.</summary>
+    internal static string EmbedTexts(string csproj)
+    {
+        if (csproj.Contains("Include=\"i18n", StringComparison.Ordinal))
+        {
+            return csproj;
+        }
+
+        const string Item = "  <ItemGroup>\n    <EmbeddedResource Include=\"i18n\\**\\*.json\" LogicalName=\"i18n/%(RecursiveDir)%(Filename)%(Extension)\" />\n  </ItemGroup>\n\n";
+        var end = csproj.LastIndexOf("</Project>", StringComparison.Ordinal);
+        return end < 0
+            ? throw new InvalidOperationException("no </Project>; embed the texts by hand: <EmbeddedResource Include=\"i18n\\**\\*.json\" LogicalName=\"i18n/%(RecursiveDir)%(Filename)%(Extension)\" />")
+            : csproj.Insert(end, Item);
     }
 
     private static string DefaultResource(string? manifest)
@@ -469,7 +474,7 @@ public sealed partial class CliApp
         {
             try
             {
-                var code = AddHostAudit(AddHostDatabase(File.ReadAllText(host), module), module);
+                var code = AddHostDatabase(File.ReadAllText(host), module);
                 if (shape?.Department is not null)
                 {
                     AddHostDepartmentName(code);
@@ -515,7 +520,7 @@ public sealed partial class CliApp
         // The host comes first: without its database the tests would not compile, so none is written when it cannot be changed.
         if (File.Exists(host))
         {
-            if (!session.Edit(host, "a real database and the audit trail for the import tests", code => AddHostAudit(AddHostDatabase(code, module), module))
+            if (!session.Edit(host, "a real database for the import tests", code => AddHostDatabase(code, module))
                 || (shape.Department is not null && !session.Edit(host, "a named department for the import tests", AddHostDepartmentName)))
             {
                 return;
@@ -612,23 +617,6 @@ public sealed partial class CliApp
         return code.Contains("\r\n", StringComparison.Ordinal) ? plain.Replace("\n", "\r\n", StringComparison.Ordinal) : plain;
     }
 
-    /// <summary>
-    /// An import writes an audit entry: a test host without an audit trail gets one that only takes it, else every import fails. It is added last and only when none is registered, so that an audit trail that
-    /// is wired into the host, now or later, records the entry.
-    /// </summary>
-    private static string AddHostAudit(string code, string module)
-    {
-        if (code.Contains("AddEolentAudit(", StringComparison.Ordinal) || code.Contains(module + "ImportAuditTrail", StringComparison.Ordinal))
-        {
-            return code;
-        }
-
-        var windows = code.Contains("\r\n", StringComparison.Ordinal);
-        var plain = InsertBefore(code.Replace("\r\n", "\n", StringComparison.Ordinal), "        _app = builder.Build();\n", $"        builder.Services.TryAddSingleton<Eolent.Kernel.Audit.IAuditTrail, {module}ImportAuditTrail>();\n");
-        plain = HostWiring.AddUsing(plain, "Microsoft.Extensions.DependencyInjection.Extensions");
-        return windows ? plain.Replace("\n", "\r\n", StringComparison.Ordinal) : plain;
-    }
-
     /// <summary>Lets the module's test host run over a database it is given (and creates the schema there); a host that can is left alone.</summary>
     internal static string AddHostDatabase(string code, string module)
     {
@@ -656,7 +644,7 @@ public sealed partial class CliApp
 
     private static void ImportNext(Session session, string prefix, string module, ImportShape shape, ModuleFiles files)
     {
-        var path = "/api/v1/" + shape.Plural.ToLowerInvariant();
+        var path = "/api/v1/" + shape.Route.Segment;
         session.Next.Add($"POST {path}/actions/import with {{\"dryRun\":true,\"rows\":[...]}} checks rows and \"dryRun\":false creates them; it takes {module}.{shape.Plural}.Import and {module}.{shape.Plural}.Create");
         foreach (var link in shape.Links.Where(static l => l.Name is not null))
         {

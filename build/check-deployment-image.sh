@@ -2,11 +2,14 @@
 # Proves the image of a generated application (docs/plans/deployment-kit.md, K2): the application is generated with `eolent new`, gets its first migration (`eolent migrations add Initial`), the image builds from its Dockerfile,
 # the image run with --migrate applies the migrations to an empty PostgreSQL (and a second run changes nothing), refuses a database that was made from the model, and the host in the image comes up healthy as an unprivileged user.
 # The Eolent packages are not published yet, so they are packed into a feed folder INSIDE the application folder (.nuget-feed) and nuget.config names it: the Dockerfile copies the folder.
-# Usage: build/check-deployment-image.sh   (from the repository root, after `dotnet build Eolent.sln -c Release`; needs Docker and network)
+# Usage: build/check-deployment-image.sh   (from the repository root; it builds Release first; needs Docker and network)
 set -euo pipefail
+"$(dirname "$0")/build-release.sh"
 
 root="$(pwd)"
 work="$(mktemp -d)"
+# The template engine keeps what `dotnet new install` adds under the CLI home: a home of its own leaves the templates installed on this machine alone, and goes away with $work.
+export DOTNET_CLI_HOME="$work/home" DOTNET_GENERATE_ASPNET_CERTIFICATE=false
 net="eolent-image-$$"
 pg="eolent-image-pg-$$"
 host="eolent-image-host-$$"
@@ -20,12 +23,10 @@ cleanup() {
   docker rm -f "$host" "$pg" >/dev/null 2>&1 || true
   docker network rm "$net" >/dev/null 2>&1 || true
   docker image rm -f "eolent-image-check:$$" >/dev/null 2>&1 || true
-  dotnet new uninstall "$root/templates/eolent-app" >/dev/null 2>&1 || true
   # A process that is still shutting down can write into the folder while it is removed ("Directory not empty"): that must not fail a check whose steps all passed.
   rm -rf "$work" || { sleep 2; rm -rf "$work" || true; }
 }
 trap cleanup EXIT
-dotnet new uninstall "$root/templates/eolent-app" >/dev/null 2>&1 || true
 export NUGET_PACKAGES="$work/packages"
 
 version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Directory.Build.props | head -n 1)

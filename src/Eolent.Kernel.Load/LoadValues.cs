@@ -21,13 +21,29 @@ internal sealed class PreparedRow
 
     public JsonObject Values { get; } = [];
 
+    // The reference fields that were resolved through a tombstone, to what an erasure left behind.
+    public HashSet<string> Erased { get; } = new(StringComparer.Ordinal);
+
     // The legacy identifier each reference field points to; the new id is looked up in the map.
     public List<(PlanField Field, string LegacyId)> References { get; } = [];
 
     public LoadRowException? Rejection { get; set; }
+
+    // Marks that the values alone give: a value that was put in.
+    public List<(string Code, string Field)> Marks { get; } = [];
+
+    public List<(string Field, string Rule, decimal Difference)> Changes { get; } = [];
+
+    // Old users of this row that have no user here.
+    public List<string> UnmatchedUsers { get; } = [];
+
+    public bool InexactTime { get; set; }
+
+    // Fields of "later" wait for the second pass.
+    public bool Pending { get; set; }
 }
 
-// The rules of section 3 and the values of section 12.1 that need no default, rounding or count.
+// The rules of section 3 and the values of section 12.1.
 internal static class LoadValues
 {
     public static bool IsSupported(Type type)
@@ -39,11 +55,13 @@ internal static class LoadValues
 
     private static bool IsWhole(Type type) => Type.GetTypeCode(type) is >= TypeCode.SByte and <= TypeCode.UInt64 && !type.IsEnum;
 
-    public static bool Keeps(PlanEntry entry, object?[] row)
+    public static bool Keeps(PlanEntry entry, object?[] row) => Holds(entry.Mapping.Where, column => row[entry.Columns[column]]);
+
+    public static bool Holds(IEnumerable<MappingCondition> conditions, Func<string, object?> read)
     {
-        foreach (var condition in entry.Mapping.Where)
+        foreach (var condition in conditions)
         {
-            var value = row[entry.Columns[condition.Column]];
+            var value = read(condition.Column);
             if (condition.Empty is { } empty)
             {
                 if (empty != (value is null || value is string { Length: 0 }))
@@ -93,7 +111,7 @@ internal static class LoadValues
         return [.. texts];
     }
 
-    public static PreparedRow Prepare(LoadPlan plan, string source, PlanEntry entry, object?[] row)
+    public static PreparedRow Prepare(LoadPlan plan, string source, PlanEntry entry, object?[] row, IReadOnlyDictionary<string, Guid?>? users = null)
     {
         var prepared = new PreparedRow();
         try
@@ -119,7 +137,7 @@ internal static class LoadValues
                 }
                 else
                 {
-                    var (node, text) = Convert(plan, entry, field, row);
+                    var (node, text) = Convert(plan, entry, field, row, prepared, users);
                     prepared.Values[field.Name] = node;
                     canonical = text;
                 }
@@ -159,13 +177,30 @@ internal static class LoadValues
     }
 
     // The value of a field as the request reads it, and its canonical text for the hash.
-    private static (JsonNode? Node, string? Canonical) Convert(LoadPlan plan, PlanEntry entry, PlanField field, object?[] row)
+    public static (JsonNode? Node, string? Canonical) Convert(LoadPlan plan, PlanEntry entry, PlanField field, object?[] row, PreparedRow prepared, IReadOnlyDictionary<string, Guid?>? users)
     {
         var rule = field.Rule;
         object? Old(string column) => row[entry.Columns[column]] is var value && value is LoadBadValue ? throw new LoadRowException(LoadRowException.Invalid, field.Name) : value;
         object? Present(string column) => Old(column) is var value && value is string text && text.Trim().Length == 0 ? null : value;
 
         object? value;
+        if (rule.User is { } column)
+        {
+            if (Old(column) is not { } old || old is string { Length: 0 })
+            {
+                return (null, null);
+            }
+
+            var key = Text(old, field.Name);
+            if (users is not null && users.TryGetValue(key, out var user) && user is { } found)
+            {
+                return Typed(plan, field, Nullable.GetUnderlyingType(field.Property.PropertyType) ?? field.Property.PropertyType, found, prepared);
+            }
+
+            prepared.UnmatchedUsers.Add(key);
+            return (null, null);
+        }
+
         if (rule.Value is { } fixedValue)
         {
             value = Scalar(fixedValue);
@@ -212,13 +247,82 @@ internal static class LoadValues
             Checked(s, field.Name);
             var trimmed = s.Trim();
             value = trimmed.Length == 0 && !rule.KeepEmpty ? null : trimmed;
+            if (trimmed.Length != s.Length)
+            {
+                prepared.Changes.Add((field.Name, value is null ? "blank" : "trimmed", 0));
+            }
         }
 
-        return value is null ? (null, null) : Typed(plan, Nullable.GetUnderlyingType(field.Property.PropertyType) ?? field.Property.PropertyType, value, field.Name);
+        if (value is null && rule.Default is { } otherwiseGiven)
+        {
+            value = Scalar(otherwiseGiven);
+            prepared.Marks.Add(("defaulted", field.Name));
+        }
+
+        return value is null ? (null, null) : Typed(plan, field, Nullable.GetUnderlyingType(field.Property.PropertyType) ?? field.Property.PropertyType, value, prepared);
     }
 
-    private static (JsonNode Node, string Canonical) Typed(LoadPlan plan, Type type, object value, string field)
+    // An old value of the history as the field would hold it; false when it cannot be read as the field's type.
+    public static bool TryCarry(LoadPlan plan, PlanField field, object? value, out JsonNode? node)
     {
+        node = null;
+        try
+        {
+            if (value is LoadBadValue)
+            {
+                return false;
+            }
+
+            if (value is not null && field.Transform is { } transform)
+            {
+                value = transform.Apply(value);
+            }
+
+            if (value is string blank && blank.Trim().Length == 0)
+            {
+                value = null;
+            }
+
+            if (value is null)
+            {
+                return true;
+            }
+
+            if (field.Rule.Map is { } map)
+            {
+                value = map.TryGetValue(Text(value, field.Name), out var mapped) ? Scalar(mapped)
+                    : field.Rule.Else is { } otherwise ? Scalar(otherwise)
+                    : throw new LoadRowException(LoadRowException.UnknownValue, field.Name);
+            }
+
+            if (value is string s)
+            {
+                Checked(s, field.Name);
+                value = s.Trim();
+            }
+
+            var type = Nullable.GetUnderlyingType(field.Property.PropertyType) ?? field.Property.PropertyType;
+            if (type.IsEnum)
+            {
+                // Only a name of the enum: any other text is not carried.
+                var name = Text(value, field.Name);
+                var known = Enum.GetNames(type).FirstOrDefault(n => string.Equals(n, name, StringComparison.OrdinalIgnoreCase));
+                node = known is null ? null : JsonValue.Create(known);
+                return known is not null;
+            }
+
+            node = Typed(plan, field, type, value, new PreparedRow()).Node;
+            return true;
+        }
+        catch (LoadRowException)
+        {
+            return false;
+        }
+    }
+
+    private static (JsonNode Node, string Canonical) Typed(LoadPlan plan, PlanField planned, Type type, object value, PreparedRow prepared)
+    {
+        var field = planned.Name;
         static (JsonNode, string) Of(string text) => (JsonValue.Create(text), text);
         var wrong = new LoadRowException(LoadRowException.Invalid, field);
         if (type == typeof(string) || type.IsEnum)
@@ -235,6 +339,12 @@ internal static class LoadValues
         if (IsWhole(type) || type == typeof(decimal) || type == typeof(double) || type == typeof(float))
         {
             var number = Number(value, field);
+            if (planned.Scale is { } scale && decimal.Round(number, scale, MidpointRounding.AwayFromZero) is var rounded && rounded != number)
+            {
+                prepared.Changes.Add((field, "rounded", rounded - number));
+                number = rounded;
+            }
+
             var canonical = LegacyIds.Text(number)!;
             // Written without trailing zeros, so a whole number held as 5.00 is read as 5.
             return IsWhole(type) && number != decimal.Truncate(number) ? throw wrong : (JsonNode.Parse(canonical)!, canonical);
@@ -262,14 +372,18 @@ internal static class LoadValues
             return value is byte[] bytes ? Of(System.Convert.ToBase64String(bytes)) : throw wrong;
         }
 
-        var moment = Moment(plan.TimeZone, value) ?? throw wrong;
+        var moment = Moment(plan.TimeZone, value, out var inexact) ?? throw wrong;
+        prepared.InexactTime |= inexact;
         var written = moment.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.FFFFFFF'Z'", CultureInfo.InvariantCulture);
         return Of(written);
     }
 
     // A moment without a zone is read in the zone of the mapping: a time that does not exist is moved forward by the gap, a time that exists twice is the earlier one (section 12.1).
-    internal static DateTimeOffset? Moment(TimeZoneInfo zone, object value)
+    internal static DateTimeOffset? Moment(TimeZoneInfo zone, object value) => Moment(zone, value, out _);
+
+    internal static DateTimeOffset? Moment(TimeZoneInfo zone, object value, out bool inexact)
     {
+        inexact = false;
         DateTime local;
         switch (value)
         {
@@ -291,6 +405,7 @@ internal static class LoadValues
 
         try
         {
+            inexact = zone.IsInvalidTime(local) || zone.IsAmbiguousTime(local);
             if (zone.IsInvalidTime(local))
             {
                 // Read with the offset from before the gap, which is the time moved forward by the gap.
@@ -335,7 +450,7 @@ internal static class LoadValues
         _ => LegacyIds.Text(value) ?? throw new LoadRowException(LoadRowException.Invalid, field),
     };
 
-    private static object Scalar(JsonElement value) => value.ValueKind switch
+    internal static object Scalar(JsonElement value) => value.ValueKind switch
     {
         JsonValueKind.String => value.GetString()!,
         JsonValueKind.True => true,

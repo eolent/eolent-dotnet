@@ -6,17 +6,18 @@
 # nothing reads them here) and the second tenant of the conformance suite (TenantProvisioner.EnsureAsync needs a database).
 # The `template` mode proves the same for an application that `eolent new --auth own` generates: nothing is changed by hand, so the check says what the template must have (no identity provider settings anywhere, the grant store,
 # the signing key and its development value, the deployment kit with TOKENS_SIGNINGKEY), then builds it and runs the same manifest, token and key checks; with Docker it also renders the compose file and shows that the kit refuses a missing key.
-# Usage: build/check-own-tokens.sh [recipe|template]   (from the repository root, after a restore and a build; recipe is the default)
+# Usage: build/check-own-tokens.sh [recipe|template]   (from the repository root; it builds Release first; recipe is the default)
 set -euo pipefail
+"$(dirname "$0")/build-release.sh"
 
 mode="${1:-recipe}"
 [[ "$mode" == recipe || "$mode" == template ]] || { echo "Unknown mode: $mode. Usage: build/check-own-tokens.sh [recipe|template]" >&2; exit 2; }
 
 root="$(pwd)"
 work="$(mktemp -d)"
-uninstall() { dotnet new uninstall "$root/templates/eolent-app" >/dev/null 2>&1 || true; }
-trap 'rm -rf "$work" || { sleep 2; rm -rf "$work" || true; }; uninstall' EXIT
-uninstall
+# The template engine keeps what `dotnet new install` adds under the CLI home: a home of its own leaves the templates installed on this machine alone, and goes away with $work.
+export DOTNET_CLI_HOME="$work/home" DOTNET_GENERATE_ASPNET_CERTIFICATE=false
+trap 'rm -rf "$work" || { sleep 2; rm -rf "$work" || true; }' EXIT
 feed="$work/feed"
 mkdir -p "$feed"
 export NUGET_PACKAGES="$work/packages"

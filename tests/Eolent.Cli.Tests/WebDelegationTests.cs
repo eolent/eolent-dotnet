@@ -95,7 +95,7 @@ public sealed class WebDelegationTests : IDisposable
         var expected = JsonNode.Parse("""
             {
               "definitionVersion": 2, "module": "Tracker", "entity": "WorkItem", "plural": "WorkItems",
-              "apiPath": "workitems", "idParam": "workitemId", "operationPrefix": "trackerWorkItems",
+              "apiPath": "work-items", "idParam": "workItemId", "operationPrefix": "trackerWorkItems",
               "fields": [
                 { "name": "title", "type": "string", "required": true, "length": 120 },
                 { "name": "estimate", "type": "int", "required": false },
@@ -109,7 +109,8 @@ public sealed class WebDelegationTests : IDisposable
                 { "name": "status", "type": "string", "required": true, "length": 20, "values": ["Open", "InProgress", "Closed"], "default": "Open" }
               ],
               "create": true, "update": true, "delete": true, "deletePermission": "Delete",
-              "references": { "ticketId": { "entity": "Ticket", "apiPath": "tickets", "idParam": "ticketId", "display": "name", "plural": "Tickets" } }
+              "references": { "ticketId": { "entity": "Ticket", "apiPath": "tickets", "idParam": "ticketId", "display": "name", "plural": "Tickets" } },
+              "search": true
             }
             """);
         Assert.True(JsonNode.DeepEquals(expected, written), written!.ToJsonString());
@@ -206,6 +207,20 @@ public sealed class WebDelegationTests : IDisposable
         Assert.Contains(command, _runner.Commands);
         using var definition = JsonDocument.Parse(File.ReadAllText(Definition("Customer")));
         Assert.True(definition.RootElement.GetProperty("softDelete").GetBoolean());
+    }
+
+    [Fact]
+    public async Task Soft_delete_names_the_migration_also_when_the_screens_could_not_be_changed()
+    {
+        MakeWebProject();
+        SetEolentVersion("9.9.9-alpha.1");
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--delete", "--hard-delete", "--ui", "--json"));
+        _output.GetStringBuilder().Clear();
+        _runner.WebAnswer = (1, "{ \"ok\": false, \"steps\": [], \"error\": \"the file was edited\" }");
+
+        Assert.NotEqual(0, await RunAsync("entity", "soft-delete", "Billing", "Customer"));
+
+        Assert.Contains("eolent migrations add SoftDeleteCustomer", _output.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -582,6 +597,16 @@ public sealed class WebDelegationTests : IDisposable
         var steps = report.RootElement.GetProperty("steps").EnumerateArray().ToList();
         Assert.Contains(steps, s => s.GetProperty("target").GetString() == Definition("Customer"));
         Assert.Contains(steps, static s => s.GetProperty("target").GetString() == "eolent-web screens (@eolent/web@9.9.9-alpha.1)" && s.GetProperty("status").GetString() == "planned");
+    }
+
+    [Fact]
+    public async Task The_words_eolent_web_could_not_translate_are_a_next_step_of_the_command()
+    {
+        MakeWebProject();
+        _runner.WebAnswer = (0, "{\n  \"ok\": true,\n  \"steps\": [],\n  \"next\": [\"write the words of toTranslate in src/modules/billing/customer.messages.ts\", \"cd web && npm run lint\"]\n}\n");
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--ui"));
+        Assert.Contains("write the words of toTranslate in src/modules/billing/customer.messages.ts", _output.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("npm run lint", _output.ToString(), StringComparison.Ordinal);
     }
 
     private sealed class Recorder : IProcessRunner

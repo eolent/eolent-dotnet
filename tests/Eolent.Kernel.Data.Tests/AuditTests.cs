@@ -400,6 +400,24 @@ namespace Eolent.Kernel.Data.Tests
         }
 
         [Fact]
+        public async Task A_create_recorded_by_hand_is_one_create_entry_under_the_given_identifier()
+        {
+            using var host = new Host();
+            using (AmbientTenantContext.Use(Tenant))
+            using (AmbientEventContext.Use(new EventContext(Tenant, ActorType.User, Jana)))
+            {
+                await using var scope = host.Provider.CreateAsyncScope();
+                scope.ServiceProvider.GetRequiredService<IAuditTrail>().RecordCreate("shop", "Flag", "Shop.Dark", [AuditChange.Secret("/value")]);
+                await scope.ServiceProvider.GetRequiredService<IUnitOfWork>().CommitAsync(CancellationToken.None);
+            }
+
+            var entry = Entry(Assert.Single(await host.EventsAsync()));
+
+            Assert.Equal("create", entry.GetProperty("kind").GetString());
+            Assert.Equal("Shop.Dark", entry.GetProperty("resource").GetProperty("id").GetString());
+        }
+
+        [Fact]
         public async Task Soft_delete_restore_and_hard_delete_are_recorded_by_kind()
         {
             using var host = new Host();

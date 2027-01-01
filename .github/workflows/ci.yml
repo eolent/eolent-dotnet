@@ -298,6 +298,38 @@ jobs:
       - run: dotnet build --no-restore -c Release
       - run: build/check-generated-soft-delete.sh
 
+  # The import of an existing application (hub ADR 0017 and 0018), as its owner does it, on the hub's sample shop: an application is generated from the packages of this build, `eolent db import` takes the shop's tables over,
+  # the adoption scripts are run, the shop goes on writing, the generated modules build and test, and the running application passes the hub's conformance categories of imported entities (build/check-db-import.sh).
+  db-import:
+    name: import of an existing application (${{ matrix.database }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        database: [postgresql, sqlserver]
+    env:
+      # The hub at the commit whose text and suite this generator follows (decisions 19 and 20 of ADR 0018).
+      HUB_REF: e30373354bd079e93906677ff53ddd0bb67bf4b0
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - uses: actions/checkout@v7
+        with:
+          repository: eolent/eolent
+          ref: ${{ env.HUB_REF }}
+          path: hub
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: dotnet restore --locked-mode
+      - run: dotnet build --no-restore -c Release
+      - run: build/check-db-import.sh ${{ matrix.database }}
+        env:
+          HUB: ${{ github.workspace }}/hub
+
   # The image of a generated application (docs/plans/deployment-kit.md, K2): the first migration, the image from the application's own Dockerfile, --migrate on a real PostgreSQL (twice, and refused on a database made from the model),
   # the host in the image ready, as an unprivileged user, with JSON logs that carry the trace id.
   deployment-image:

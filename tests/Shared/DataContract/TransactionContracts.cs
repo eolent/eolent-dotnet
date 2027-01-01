@@ -213,6 +213,100 @@ public abstract class AcrossTenantsViolationContract : TransactionContractBase
         Assert.Equal(["Code"], error.Properties);
         Assert.True(error.AcrossTenants);
     }
+
+    [Fact]
+    public async Task A_rule_the_model_does_not_know_is_not_known_to_leave_the_tenant_out()
+    {
+        using var host = Host(Guid.NewGuid().ToString());
+        await AddIndexByHandAsync(host);
+        using (AmbientTenantContext.Use(TenantA))
+        {
+            await using var first = host.CreateAsyncScope();
+            first.ServiceProvider.GetRequiredService<BillingContext>().Accounts.Add(new Account { Code = "A-1" });
+            await first.ServiceProvider.GetRequiredService<IUnitOfWork>().CommitAsync(CancellationToken.None);
+        }
+
+        using var tenant = AmbientTenantContext.Use(TenantB);
+        await using var second = host.CreateAsyncScope();
+        second.ServiceProvider.GetRequiredService<BillingContext>().Accounts.Add(new Account { Code = "A-1" });
+        var error = await Assert.ThrowsAsync<UniqueViolationException>(() => second.ServiceProvider.GetRequiredService<IUnitOfWork>().CommitAsync(CancellationToken.None));
+        Assert.Equal("UX_ByHand", error.ConstraintName);
+        Assert.Empty(error.Properties);
+        Assert.False(error.AcrossTenants);
+    }
+
+    // What a developer adds in a migration without telling the model.
+    private static async Task AddIndexByHandAsync(ServiceProvider host)
+    {
+        await using var scope = host.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<BillingContext>();
+        var table = db.Model.FindEntityType(typeof(Account))!.GetTableName();
+#pragma warning disable EF1002 // The names are the model's.
+        await db.Database.ExecuteSqlRawAsync($"CREATE UNIQUE INDEX \"UX_ByHand\" ON \"{table}\" (\"Code\")");
+#pragma warning restore EF1002
+    }
+}
+
+/// <summary>A table an entity owns beside its own is judged as its own table: without the tenant and without the key of the owning row, its rule reaches across tenants.</summary>
+public abstract class OwnedTableViolationContract : TransactionContractBase
+{
+    private static readonly Guid TenantB = Guid.Parse("bbbbbbbb-0000-4000-8000-000000000002");
+
+    [Fact]
+    public async Task A_value_of_another_tenant_in_an_owned_table_raises_the_typed_error_that_says_so()
+    {
+        using var host = Host(Guid.NewGuid().ToString());
+        using (AmbientTenantContext.Use(TenantA))
+        {
+            await using var first = host.CreateAsyncScope();
+            var card = new Card();
+            card.Labels.Add(new CardLabel { Text = "red", Color = "a" });
+            first.ServiceProvider.GetRequiredService<BillingContext>().Add(card);
+            await first.ServiceProvider.GetRequiredService<IUnitOfWork>().CommitAsync(CancellationToken.None);
+        }
+
+        using var tenant = AmbientTenantContext.Use(TenantB);
+        await using var second = host.CreateAsyncScope();
+        var other = new Card();
+        other.Labels.Add(new CardLabel { Text = "red", Color = "a" });
+        second.ServiceProvider.GetRequiredService<BillingContext>().Add(other);
+        var error = await Assert.ThrowsAsync<UniqueViolationException>(() => second.ServiceProvider.GetRequiredService<IUnitOfWork>().CommitAsync(CancellationToken.None));
+        Assert.Equal(["Text"], error.Properties);
+        Assert.True(error.AcrossTenants);
+    }
+
+    [Fact]
+    public async Task A_rule_that_holds_the_key_of_the_owning_row_does_not_reach_across_tenants()
+    {
+        using var host = Host(Guid.NewGuid().ToString());
+        using var tenant = AmbientTenantContext.Use(TenantA);
+        await using var scope = host.CreateAsyncScope();
+        var card = new Card();
+        card.Labels.Add(new CardLabel { Text = "one", Color = "a" });
+        card.Labels.Add(new CardLabel { Text = "two", Color = "a" });
+        scope.ServiceProvider.GetRequiredService<BillingContext>().Add(card);
+        var error = await Assert.ThrowsAsync<UniqueViolationException>(() => scope.ServiceProvider.GetRequiredService<IUnitOfWork>().CommitAsync(CancellationToken.None));
+        Assert.Equal(["Color"], error.Properties);
+        Assert.False(error.AcrossTenants);
+    }
+
+    [Fact]
+    public async Task A_link_table_without_the_tenant_is_judged_the_same_way()
+    {
+        using var host = Host(Guid.NewGuid().ToString());
+        using var tenant = AmbientTenantContext.Use(TenantA);
+        await using var scope = host.CreateAsyncScope();
+        var topic = new Topic();
+        var one = new Card();
+        var two = new Card();
+        one.Topics.Add(topic);
+        two.Topics.Add(topic);
+        var db = scope.ServiceProvider.GetRequiredService<BillingContext>();
+        db.AddRange(one, two);
+        var error = await Assert.ThrowsAsync<UniqueViolationException>(() => scope.ServiceProvider.GetRequiredService<IUnitOfWork>().CommitAsync(CancellationToken.None));
+        // The topic is a key of the link table too: a rule that holds the key of one of the linked rows is a rule of that row.
+        Assert.False(error.AcrossTenants);
+    }
 }
 
 /// <summary>An event whose data needs the number of the save is built after the number is taken and is saved in the same transaction (platform plan: kernel-isolation-unique-events).</summary>
