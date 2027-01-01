@@ -12,10 +12,20 @@ public sealed partial class CliApp
 {
     private static async Task<string?> EntityAddAsync(Session session, Args args)
     {
-        var problem = Check(args, ["module", "plural", "field", "prefix", "ui", "web", "delete", "hard-delete", "delete-permission", "no-create", "no-update", "lookup", "row", "key", "key-within", "server", "sortable", "filterable", "attachments", "owned", "import", "no-import"], 3);
+        var problem = Check(args, ["module", "plural", "field", "prefix", "ui", "web", "delete", "hard-delete", "delete-permission", "no-create", "no-update", "lookup", "row", "key", "key-within", "server", "sortable", "filterable", "attachments", "owned", "import", "no-import", "lines-of", "total", "history", "number"], 3);
         if (problem is not null)
         {
             return problem;
+        }
+
+        if (args.Flag("lines-of") || args.Get("lines-of") is not null)
+        {
+            return await LinesAddAsync(session, args).ConfigureAwait(false);
+        }
+
+        if (args.Flag("total") || args.Get("total") is not null)
+        {
+            return "--total names what is computed from the lines of a record: give --lines-of too";
         }
 
         var name = args.Positional[2];
@@ -119,6 +129,32 @@ public sealed partial class CliApp
             return serverProblem;
         }
 
+        if (args.Flag("number"))
+        {
+            if (args.Get("number") is not { } numberName)
+            {
+                return "--number takes the name of the field that holds the number, such as --number Number";
+            }
+
+            if (lookup || args.Flag("no-create"))
+            {
+                return lookup ? "a lookup is named by its name: --number does not fit it" : "--number with --no-create: a number is given when a record is created through the module";
+            }
+
+            var (number, numberProblem) = EntityDefinition.NumberFieldOf(numberName);
+            if (numberProblem is not null)
+            {
+                return numberProblem;
+            }
+
+            if (fields.Any(f => string.Equals(f.Name, number!.Name, StringComparison.OrdinalIgnoreCase)))
+            {
+                return $"--number {number!.Name} adds the field {number.Name} itself: remove the --field {number.Name} of your own";
+            }
+
+            fields = [number!, .. fields];
+        }
+
         if (fields.Any(f => string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase)))
         {
             return $"the field \"{name}\" has the name of the entity, which C# does not allow for a member; choose another name";
@@ -145,6 +181,8 @@ public sealed partial class CliApp
         {
             return attachmentsProblem;
         }
+
+        var history = args.Flag("history");
 
         string? web = null;
         if (args.Flag("ui"))
@@ -173,6 +211,11 @@ public sealed partial class CliApp
             plural = recorded;
         }
 
+        if (history && HistoryProblem(root) is { } historyProblem)
+        {
+            return historyProblem;
+        }
+
         var ns = prefix + "." + module;
         var api = Path.Combine(moduleFolder, ns + ".Api");
         var moduleClass = Path.Combine(api, module + "Module.cs");
@@ -187,7 +230,12 @@ public sealed partial class CliApp
 
         var entity = new EntityDefinition(name, plural, fields, args.Flag("delete"), deletePermission, !args.Flag("no-create"), !args.Flag("no-update"), lookup, lookup ? rows : null, key, keyWithin, owned, args.Flag("delete") && !args.Flag("hard-delete"));
         // An entity that is there keeps its path: a repeat must write the same files.
-        entity = entity with { Existing = ApiRoute.Of(api, name, plural) };
+        entity = entity with
+        {
+            Existing = ApiRoute.Of(api, name, plural),
+            ReferredNumbers = fields.Where(static f => f.Reference is not null).Select(f => (f.Reference, Number: EntityDefinition.NumberPropertyOf(moduleFolder, ns, f.Reference!)))
+                .Where(static t => t.Number is not null).DistinctBy(static t => t.Reference).ToDictionary(static t => t.Reference!, static t => t.Number!, StringComparer.Ordinal),
+        };
         // A new one takes a path that no other module serves, the installed add-ons included.
         if (!File.Exists(Path.Combine(api, name + "Endpoints.cs")))
         {
@@ -257,6 +305,12 @@ public sealed partial class CliApp
             return $"{coded.Name} has values, and the screens of this application's @eolent/web ({WebTool.ApplicationVersion(root)}) cannot show them: they need {WebDefinition.FirstVersion2Release} or later. Raise EolentVersion in Directory.Packages.props, or leave out --ui";
         }
 
+        // An older @eolent/web ignores "readOnly" and would put the number into the create form, which no request takes.
+        if (web is not null && entity.NumberField is not null && WebTool.NumberProblem(WebTool.ApplicationVersion(root)) is { } numberedProblem)
+        {
+            return numberedProblem;
+        }
+
         // An older @eolent/web ignores "long" and would give the list a column of the whole text.
         if (web is not null && fields.Any(static f => f.Group is not null) && WebTool.GroupsProblem(WebTool.ApplicationVersion(root)) is { } groupsProblem)
         {
@@ -310,7 +364,7 @@ public sealed partial class CliApp
         AddSecrets(session, moduleClass, manifest, entity);
         AddMirrorNote(session, moduleFolder, entity);
         var owner = new FilesOwner(prefix, module, name, plural, entity.Route, entity.Delete, entity.SoftDelete);
-        owner = owner with { RowKey = entity.KeyField is { } rowKey && !entity.Lookup ? $"{rowKey.Name} = {EntityGenerator.DistinctValue(rowKey.Type, rowKey.Length)}, " : string.Empty };
+        owner = owner with { RowKey = EntityDefinition.NumberAssignment(entity.NumberField?.Name) + (entity.KeyField is { } rowKey && !entity.Lookup ? $"{rowKey.Name} = {EntityGenerator.DistinctValue(rowKey.Type, rowKey.Length)}, " : string.Empty) };
         var wiredFiles = attachments && !session.Failed && AddAttachments(session, root, moduleFolder, owner);
         if (session.Failed)
         {
@@ -319,7 +373,21 @@ public sealed partial class CliApp
         }
 
         // The definition for the web project once the entity is wired in, so a failed edit leaves none without the backend it describes.
-        WriteDefinition(session, moduleFolder, module, entity, targets, attachments);
+        WriteDefinition(session, moduleFolder, module, entity, targets, attachments, history);
+        var historyOwner = history ? HistoryOfNew(moduleFolder, prefix, module, entity, targets) : null;
+        if (historyOwner is not null)
+        {
+            AddHistory(session, root, moduleFolder, historyOwner);
+            if (session.Failed)
+            {
+                return null;
+            }
+
+            if (WebTool.HistoryProblem(WebTool.ApplicationVersion(root)) is { } older)
+            {
+                session.Next.Add(older);
+            }
+        }
         if (shape is not null)
         {
             // The files written above are what the dry run of the import reads.
@@ -349,6 +417,11 @@ public sealed partial class CliApp
         {
             // The module's tests failed after the host was wired: a repeat finds the files module there and would not name the migration.
             AttachmentsMigration(session, wiredFiles);
+        }
+
+        if (historyOwner is not null && !session.Failed)
+        {
+            HistoryNext(session, historyOwner);
         }
 
         if (shape is not null && !session.Failed)
@@ -557,7 +630,7 @@ public sealed partial class CliApp
     /// Writes the entity's definition for <c>@eolent/web</c> (docs/plans/web-delegation.md). It is derived from the command line and the targets' definitions, so a repeat with other references (a target whose
     /// definition now exists) replaces it; the entity's own files are what is checked for another definition.
     /// </summary>
-    internal static void WriteDefinition(Session session, string moduleFolder, string module, EntityDefinition entity, IReadOnlyDictionary<string, ReferenceTarget> targets, bool attachments = false)
+    internal static void WriteDefinition(Session session, string moduleFolder, string module, EntityDefinition entity, IReadOnlyDictionary<string, ReferenceTarget> targets, bool attachments = false, bool history = false)
     {
         var path = WebDefinition.PathOf(moduleFolder, entity.Name);
         // The module's folder is src/<Prefix>.<Module> under the application's root.
@@ -566,7 +639,7 @@ public sealed partial class CliApp
         // A list that is there from before has no search beside its filters and pages, so its definition does not say it has.
         var endpoints = Path.Combine(moduleFolder, Path.GetFileName(moduleFolder) + ".Api", entity.Name + "Endpoints.cs");
         var search = !File.Exists(endpoints) || File.ReadAllText(endpoints).Contains(entity.Name + "Order.Properties", StringComparison.Ordinal);
-        var text = WebDefinition.Text(module, entity, targets, WebDefinition.VersionFor(WebTool.ApplicationVersion(root)), attachments || WebDefinition.HasAttachments(path), WebDefinition.HasImport(path), search: search);
+        var text = WebDefinition.Text(module, entity, targets, WebDefinition.VersionFor(WebTool.ApplicationVersion(root)), attachments || WebDefinition.HasAttachments(path), WebDefinition.HasImport(path), search: search, history: WebDefinition.HasHistory(path) || (history && WebTool.HistoryProblem(WebTool.ApplicationVersion(root)) is null));
         if (Session.Differs(path, text))
         {
             session.ReplaceFile(path, text, "the definition of " + entity.Name + " for the web project");

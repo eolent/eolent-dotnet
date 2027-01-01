@@ -185,7 +185,7 @@ internal static partial class EntityGenerator
                     }
 
                     Judge(entity, loaded?.Mark);
-                    _store.Add(entity);
+            {{(entity.NumberField is null ? string.Empty : "        await _sequences.EnsureAsync(@Entity@.NumberSeries, 1, cancellationToken).ConfigureAwait(false);\n")}}        _store.Add(entity);
                     await {{commit}}(cancellationToken).ConfigureAwait(false);
                     return entity;
                 }

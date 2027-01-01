@@ -716,14 +716,18 @@ public sealed class IdentityService : IPrincipalLookup, IPrincipalDirectory
         => SeedAsync(principalId, email, administrator, permissions, disabled: false, cancellationToken);
 
     /// <summary>The same, and with <paramref name="disabled"/> the user is created disabled (a person of a conformance run whose token still verifies and who is refused with 403).</summary>
-    public async Task SeedAsync(Guid principalId, string email, bool administrator, IReadOnlyCollection<string> permissions, bool disabled, CancellationToken cancellationToken)
+    public Task SeedAsync(Guid principalId, string email, bool administrator, IReadOnlyCollection<string> permissions, bool disabled, CancellationToken cancellationToken)
+        => SeedAsync(principalId, email, displayName: null, administrator, permissions, disabled, cancellationToken);
+
+    /// <summary>The same, and with a display name for a user that the seed creates.</summary>
+    public async Task SeedAsync(Guid principalId, string email, string? displayName, bool administrator, IReadOnlyCollection<string> permissions, bool disabled, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(permissions);
         var now = _time.GetUtcNow();
         var principal = await _store.GetPrincipalAsync(principalId, cancellationToken).ConfigureAwait(false);
         if (principal is null)
         {
-            principal = new Principal { Id = principalId, Email = email.Trim().ToLowerInvariant(), Status = disabled ? PrincipalStatus.Disabled : PrincipalStatus.Active, Source = PrincipalSources.Seed, CreatedAt = now, UpdatedAt = now };
+            principal = new Principal { Id = principalId, Email = email.Trim().ToLowerInvariant(), DisplayName = Clean(displayName), Status = disabled ? PrincipalStatus.Disabled : PrincipalStatus.Active, Source = PrincipalSources.Seed, CreatedAt = now, UpdatedAt = now };
             _store.AddPrincipal(principal);
         }
         else if (disabled && principal.Status != PrincipalStatus.Disabled)

@@ -185,7 +185,12 @@ public sealed partial class CliApp
 
         if (await WebTool.RunAsync(session, root, WebTool.ApplicationVersion(root), "sync", "--openapi", description, "--web", web).ConfigureAwait(false))
         {
-            session.Next.Add("cd web && npm run typecheck");
+            await AddImportButtonsAsync(session, root).ConfigureAwait(false);
+            // A button that could not be written is an error: no next step reads as if all went well.
+            if (!session.Failed)
+            {
+                session.Next.Add("cd web && npm run typecheck");
+            }
         }
 
         return null;

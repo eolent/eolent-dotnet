@@ -11,6 +11,7 @@
     <EmbeddedResource Include="modules\registers.module.json" LogicalName="modules/registers.module.json" />
     <EmbeddedResource Include="modules\notes.module.json" LogicalName="modules/notes.module.json" />
     <EmbeddedResource Include="modules\contracts.module.json" LogicalName="modules/contracts.module.json" />
+    <EmbeddedResource Include="modules\sales.module.json" LogicalName="modules/sales.module.json" />
     <EmbeddedResource Include="i18n\**\*.json" LogicalName="i18n/%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
 

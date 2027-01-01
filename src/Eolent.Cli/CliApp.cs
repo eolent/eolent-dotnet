@@ -42,9 +42,10 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
         eolent module add <Name> --entity <Entity> [--plural <Plural>] [--field name:type[:required|:<length>|:precision=P,S|:ref=Entity|:values=A|B|C[:default=A]|:group=Title]]... [--lookup [--row Code[=Name]]...] [--no-create] [--no-update] [--prefix <Prefix>] [--external true|false] [--host <Host.csproj>] [--ui] [--import|--no-import]
             Creates a module from the eolent-module template and wires it into the host (reference, using, registration, endpoints). --field gives its first entity its fields, as for `entity add` (default: one required text field, name);
             --external true is a module with the application's own prefix, outside the Eolent. namespace (the default outside the eolent-dotnet repository). --ui also writes the screens of its first entity in the web project. --no-create / --no-update make its first entity without the native create or update, as for `entity add` (a mirror that a sync writes).
-        eolent entity add <Entity> --module <Module> [--plural <Plural>] [--field name:type[:required|:<length>|:precision=P,S|:ref=Entity|:values=A|B|C[:default=A]|:group=Title]]... [--lookup [--row Code[=Name]]...] [--prefix <Prefix>] [--ui] [--web <folder>] [--delete [--hard-delete] [--delete-permission <Name>]] [--no-create] [--no-update] [--key <field> [--key-within <parent field>]] [--server <field>]... [--sortable <field>]... [--filterable <field>]... [--attachments] [--owned person|department] [--import|--no-import]
+        eolent entity add <Entity> --module <Module> [--plural <Plural>] [--field name:type[:required|:<length>|:precision=P,S|:ref=Entity|:values=A|B|C[:default=A]|:group=Title]]... [--lookup [--row Code[=Name]]...] [--prefix <Prefix>] [--ui] [--web <folder>] [--delete [--hard-delete] [--delete-permission <Name>]] [--no-create] [--no-update] [--key <field> [--key-within <parent field>]] [--server <field>]... [--number <Field>] [--sortable <field>]... [--filterable <field>]... [--attachments] [--history] [--owned person|department] [--import|--no-import] [--lines-of <Record> [--total name=a*b]]
             Adds an entity to an existing module: its files in all layers, its registration and endpoint mapping, its permissions and the manifest. Fields: string, text (long text, up to 40000 characters, default 20000), int, long, decimal, bool, date, datetime, guid, secret (a value that is written and never read back: its name ends in Password, Secret, Token, ApiKey or PrivateKey, required is its only option, and --ui is refused)
             (default: name:string:required). group=Title puts a field into a section of that title on the form and the record page (group=Billing address, quoted in a shell; fields of one title are one group, the rest come first). A row is named in lookups by the first required string field, else the first optional one, else the --key when it is a number, else a short id (the last 8 hex digits of its id). Does not create a migration.
+            --number <Field> (entity add) numbers every new record from a gap-free series of the tenant: a read-only text such as 000001 that names the record; no request holds it.
             values=A|B|C gives a string field a fixed list of codes the code relies on (a status: values=Open|InProgress|Closed, quoted in a shell), default=A the value a new row takes; a list a tenant manages is a lookup: --lookup makes an entity with the fields name, code and sortOrder, a list that sorts by sortOrder and starting rows (--row Low --row 'Urgent=Very urgent', sortOrder 10, 20, ...) that the module adds to every tenant, and a ref= to it is a select of all its rows.
             Every entity gets its definition for the web project, src/<Prefix>.<Module>/entities/<Entity>.json. --ui also writes the screens of the entity (list, create form, detail, texts, tests) into the web project (web/, or --web <folder>)
             from that definition, with @eolent/web, and registers them; it needs the web project (eolent web add) and writes files only: run `eolent web sync` and the web project's tests afterwards.
@@ -55,6 +56,8 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
             --no-create / --no-update leave out the native create (POST) or update (PATCH) of an entity whose rows are made or changed by something else (an account made by registration, a comment that is never edited): the endpoint, its permission and manifest row,
             and with --ui the create form and the menu entry, or the edit form of the detail (a read-only view). The service still has CreateAsync and UpdateAsync, for the application's own code.
             --attachments gives every record files (list, add, download and remove under /api/v1/<plural>/{id}/files), as `eolent attachments add` does for an entity that exists.
+            --lines-of makes the entity the lines of an entity of the same module (spec/lines.md): saved, read and deleted only with their record, with a preview and a list of their own. --total total=quantity*unitPrice adds an amount to each line and its sum to the record.
+            With --ui the record's screens are written with its lines when the record has no page yet; else the report says which files to delete first.
             A new entity with a create and --ui has an import, as `eolent import add` gives one to an entity that exists; where it cannot have one, it is left out and the report says why. --no-import leaves it out; --import asks for it
             also without --ui (and refuses where it cannot be). With --import a field ref=<this entity> is allowed (not required, and without --ui), and a row may name an earlier one.
         eolent import add --entity <Entity> [--module <Module>] [--prefix <Prefix>]
@@ -62,9 +65,14 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
             A row has the properties of the create request. A reference of the module may be given as a text (partnerId as "partner"): the linked record's key, else its name, or the code or name of a lookup; a record
             named by a short id cannot be looked up, so the row gives its id, as for a department. A row whose key a record has is skipped. Writes the operation and its tests (they need Docker), the permission and
             the manifest; in code changed by hand it says what to add where a place is not found. A repeat changes nothing.
+            A list screen written before gets the Import from Excel button (eolent-web import; `eolent web sync` does the same); a screen changed where the button goes is left and named.
         eolent attachments add <Module> <Entity> [--prefix <Prefix>]
             Gives the records of an existing entity files (spec/files.md): the operations under /api/v1/<plural>/{id}/files, who may read the record lists and downloads them and who may update it adds and removes them, with their tests;
             the files go when the record is deleted. Writes new files and adds lines to the module's own; the first time it also puts the files module into the host (then: eolent migrations add AddFiles). Needs the entity's update operation.
+        eolent history add <Module> <Entity> [--prefix <Prefix>]
+            Gives the records of an existing entity a history (spec/history.md): GET /api/v1/<plural>/{id}/history says who changed the record and when, with the old and new values, from the audit log. It takes <Module>.<Plural>.ReadHistory
+            and .Read. Writes the operation and its tests, the permission and "history": true in the manifest and in the definition for the web project. The host needs the audit module (a new application has it). `entity add --history` does the same for a new entity.
+
         eolent entity soft-delete <Module> <Entity> [--prefix <Prefix>] [--web <folder>]
             Makes the delete of an entity that exists keep the row (hub ADR 0039): from now on a delete hides the row, a person with <Module>.<Plural>.Restore or .Purge lists the deleted rows (filter[deleted]=true), restores or purges one, and the administrator holds both.
             It converts the delete the entity has (never adds one) in the class, the store, the service, the endpoints, the manifest, the web definition and the tests, then names the migration (eolent migrations add SoftDelete<Entity>). A change by hand that it cannot find stops it with the line to change before any file is written; a repeat changes nothing.
@@ -171,6 +179,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
             "job add" => JobAdd(session, args),
             "import add" => await ImportAddAsync(session, args).ConfigureAwait(false),
             "attachments add" => await AttachmentsAddAsync(session, args).ConfigureAwait(false),
+            "history add" => await HistoryAddAsync(session, args).ConfigureAwait(false),
             "action add" => await ActionAddAsync(session, args).ConfigureAwait(false),
             "web add" => await WebAddAsync(session, args).ConfigureAwait(false),
             "web sync" => await WebSyncAsync(session, args).ConfigureAwait(false),
@@ -738,6 +747,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
             WriteDefinition(session, projectFolder, module, first, new Dictionary<string, ReferenceTarget>());
         }
 
+        var imported = false;
         if (shape is not null && !session.Failed)
         {
             // In a dry run the template's files and the entity's are not there: what the generator would write is read instead.
@@ -745,7 +755,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
                 ? EntityGenerator.Files(prefix, module, first).ToDictionary(f => Path.GetFullPath(Path.Combine(projectFolder, f.Path)), static f => f.Text, StringComparer.Ordinal)
                 : new Dictionary<string, string>(StringComparer.Ordinal);
             var written = new ModuleFiles(projectFolder, planned);
-            AddImport(session, root, written, prefix, module, shape);
+            imported = AddImport(session, root, written, prefix, module, shape);
             if (!session.Failed)
             {
                 ImportNext(session, prefix, module, shape, written);
@@ -755,7 +765,8 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
         if (host is null)
         {
             session.Skip("edit", "host project", "no *.Host project under src: the module is created but not wired; add the reference, the registration and the endpoint mapping by hand");
-            AddModuleNext(session, prefix, module, created);
+            await WriteImportOperationAsync(session, root, prefix, module, imported).ConfigureAwait(false);
+            AddModuleNext(session, prefix, module, created && !imported);
             return null;
         }
 
@@ -797,11 +808,20 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
 
         if (!session.Failed)
         {
-            AddModuleNext(session, prefix, module, created);
+            await WriteImportOperationAsync(session, root, prefix, module, imported).ConfigureAwait(false);
+        }
+
+        if (!session.Failed)
+        {
+            AddModuleNext(session, prefix, module, created && !imported);
         }
 
         return null;
     }
+
+    /// <summary>The template's manifest lists the native operations only: the import's is written from the endpoints by the module's manifest test, as <c>entity add</c> and <c>import add</c> do it.</summary>
+    private static Task WriteImportOperationAsync(Session session, string root, string prefix, string module, bool imported) =>
+        imported ? RunModuleTestsAsync(session, root, prefix + "." + module) : Task.CompletedTask;
 
     /// <summary>Puts the usings of every C# file under the folders in the order of <c>dotnet format</c> (<see cref="CSharpUsings"/>); a file already in order is not touched or reported.</summary>
     private static void SortUsings(Session session, IEnumerable<string> folders)

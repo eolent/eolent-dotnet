@@ -94,11 +94,16 @@ public sealed class AuditConsumer : IEventSubscriber
         record.Operation = OptionalString(entry, "operation");
         record.ResourceType = resource is { } r ? OptionalString(r, "type") : null;
         record.ResourceId = resource is { } r2 ? OptionalString(r2, "id") : null;
+        var parent = entry.TryGetProperty("parent", out var of) && of.ValueKind == JsonValueKind.Object ? of : (JsonElement?)null;
+        record.ParentType = parent is { } p ? OptionalString(p, "type") : null;
+        record.ParentId = parent is { } p2 ? OptionalString(p2, "id") : null;
         record.TraceId = RequiredString(envelope, entry, "traceId");
         record.Json = entry.GetRawText();
         Limit(envelope, "operation", record.Operation, AuditLimits.Operation);
         Limit(envelope, "resource.type", record.ResourceType, AuditLimits.ResourceType);
         Limit(envelope, "resource.id", record.ResourceId, AuditLimits.ResourceId);
+        Limit(envelope, "parent.type", record.ParentType, AuditLimits.ResourceType);
+        Limit(envelope, "parent.id", record.ParentId, AuditLimits.ResourceId);
         Limit(envelope, "traceId", record.TraceId, AuditLimits.TraceId);
 
         if (record is AuditEntry tenantEntry)

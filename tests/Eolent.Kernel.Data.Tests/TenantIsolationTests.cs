@@ -34,6 +34,12 @@ public sealed class InMemoryVersioningTests : VersioningContract
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseInMemoryDatabase(database);
 }
 
+/// <summary>The lines of a record on the in-memory provider.</summary>
+public sealed class InMemoryRecordLinesTests : RecordLinesContract
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseInMemoryDatabase(database);
+}
+
 /// <summary>The soft delete contract on the in-memory provider.</summary>
 public sealed class InMemorySoftDeleteTests : SoftDeleteContract
 {
