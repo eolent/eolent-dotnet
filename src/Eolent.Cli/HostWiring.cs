@@ -246,7 +246,7 @@ internal static class HostWiring
         }
 
         var lines = dockerfile.Split('\n').ToList();
-        var after = lines.FindIndex(static l => l.StartsWith(AlpinePackages, StringComparison.Ordinal));
+        var after = lines.FindIndex(static l => l.TrimStart().StartsWith(AlpinePackages, StringComparison.Ordinal));
         var newline = dockerfile.Contains("\r\n", StringComparison.Ordinal) ? "\r" : string.Empty;
         lines.Insert(after + 1, "# The native library of the Kafka client (Eolent.Kafka) loads the Cyrus SASL library." + newline);
         lines.Insert(after + 2, Line + newline);
