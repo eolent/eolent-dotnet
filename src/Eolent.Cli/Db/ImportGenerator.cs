@@ -687,12 +687,21 @@ internal static class ImportGenerator
 
     private static bool FiltersByReferences(GenEntity entity) => entity.References.All(r => entity.Filters.Any(f => f.Reference == r));
 
-    // Every row of the entity over the root alone is also a record of an entity over a part, whose section under a referred
-    // record shows it: a section of its own would list the same records again.
+    // Every row of the entity over the root alone is also a record of an entity over one of its parts, whose section under a
+    // referred record shows it: a section of its own would list the same records again. Only when each part of the root has an
+    // entity of just that part with such a section, and no row is without a part: otherwise some rows would be in no section.
     private static bool ShownByItsParts(GenModule module, GenEntity entity)
-        => entity.Source.RootOnly && entity.References.Count > 0 && module.Report.Table(entity.Source.Root)!.RowsWithoutPart == 0
-            && module.Entities.Any(other => other != entity && other.Root == entity.Root && FiltersByReferences(other)
-                && entity.References.All(r => other.References.Any(x => x.Property.Column == r.Property.Column)));
+    {
+        if (!entity.Source.RootOnly || entity.References.Count == 0 || module.Report.Table(entity.Source.Root)!.RowsWithoutPart != 0)
+        {
+            return false;
+        }
+
+        var over = module.Entities.Where(other => other.Source.Root == entity.Source.Root && !other.Source.RootOnly).ToList();
+        var parts = over.SelectMany(static other => other.Source.RequiredParts.Take(1).Concat(other.Source.OptionalParts.Select(static p => p.Table))).Distinct().ToList();
+        return parts.Count > 0 && parts.All(part => over.Any(other => other.Source.RequiredParts.Count == 1 && other.Source.RequiredParts[0] == part && FiltersByReferences(other)
+            && entity.References.All(r => other.References.Any(x => x.Property.Column.Source.Column == r.Property.Column.Source.Column))));
+    }
 
     // The referred entities whose records include these under the same id: the same first table, and no table that these may lack. A sales order is the sale it is, so the lines of the sale are its lines.
     private static List<string> SameRecordAs(GenModule module, GenEntity entity)

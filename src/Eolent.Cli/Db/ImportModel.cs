@@ -109,15 +109,21 @@ internal static class ImportModel
     // Without an entity there is nothing to write; a table belongs to one module, so say which tables another one holds.
     private static string NothingToGenerate(ImportReport report)
     {
-        string[] held = ["imported by the module ", "listed by the module "];
-        var others = report.Tables.Where(static t => t.Decision == "skip")
-            .Select(t => (t.Table, Module: held.Where(h => t.Reason?.StartsWith(h, StringComparison.Ordinal) == true).Select(h => t.Reason![h.Length..].Split(',')[0]).FirstOrDefault()))
-            .Where(static t => t.Module is not null)
-            .GroupBy(static t => t.Module!, StringComparer.Ordinal)
-            .Select(static g => $"the module {g.Key} already holds {string.Join(", ", g.Select(static t => t.Table))}")
+        List<string> Of(string start, Func<string, string, string> say) => report.Tables
+            .Where(t => t.Decision == "skip" && t.Reason?.StartsWith(start, StringComparison.Ordinal) == true)
+            .GroupBy(t => t.Reason![start.Length..].Split(',')[0], StringComparer.Ordinal)
+            .Select(g => say(g.Key, string.Join(", ", g.Select(static t => t.Table))))
             .ToList();
-        const string none = "no entity has all its tables imported";
-        return others.Count == 0 ? none : $"{none}: {string.Join("; ", others)}. A table belongs to one module: choose other tables here (--tables), or import into that module (--module)";
+        var held = Of("imported by the module ", static (module, tables) => $"the module {module} already holds {tables}");
+        // A table that another module only lists is in no entity there: importing into that module alone would change nothing.
+        var listed = Of("listed by the module ", static (module, tables) => $"the module {module} lists {tables} and holds them in no entity: give them an entity in the report of {module}, or set their decision to skip there");
+        var why = new List<string> { "no entity has all its tables imported" };
+        if (held.Count > 0)
+        {
+            why[0] += $": {string.Join("; ", held)}. A table belongs to one module: choose other tables here (--tables), or import into that module (--module)";
+        }
+
+        return string.Join(". ", why.Concat(listed));
     }
 
     /// <summary>What keeps a module from being generated, in the order of the report; empty when the report is answered.</summary>
