@@ -148,7 +148,7 @@ public sealed partial class CliApp
             return null;
         }
 
-        var action = new ActionRequest(prefix, module, entity, plural, ApiRoute.Read(endpointsText, entity, plural), verb, route, request, response == "entity" ? null : response, collection);
+        var action = new ActionRequest(prefix, module, entity, plural, ApiRoute.Read(endpointsText, entity, plural), verb, route, request, response == "entity" ? null : response, collection, EntityDefinition.NumberAssignment(EntityDefinition.NumberPropertyOf(moduleFolder, ns, entity)));
         var existing = Path.Combine(application, action.ClassName + ".cs");
         if (File.Exists(existing))
         {
@@ -258,7 +258,7 @@ public sealed partial class CliApp
             : $"{entity} has no screens in the web project ({page}): write them first with eolent entity add {entity} --ui (or leave out --ui here)";
     }
 
-    private sealed record ActionRequest(string Prefix, string Module, string Entity, string Plural, ApiRoute Api, string Verb, string Route, IReadOnlyList<EntityField> Request, string? Record, bool Collection = false)
+    private sealed record ActionRequest(string Prefix, string Module, string Entity, string Plural, ApiRoute Api, string Verb, string Route, IReadOnlyList<EntityField> Request, string? Record, bool Collection = false, string NumberSample = "")
     {
         public string Ns => Prefix + "." + Module;
 
@@ -471,7 +471,7 @@ public sealed partial class CliApp
                 {
                     var id = Guid.CreateVersion7();
                     var now = DateTimeOffset.UtcNow;
-                    await host.InTenantAsync(tenant, context => context.Set<{{action.Entity}}>().Add(new {{action.Entity}} { Id = id, CreatedAt = now, UpdatedAt = now }));
+                    await host.InTenantAsync(tenant, context => context.Set<{{action.Entity}}>().Add(new {{action.Entity}} { Id = id, {{action.NumberSample}}CreatedAt = now, UpdatedAt = now }));
                     return id;
                 }
 

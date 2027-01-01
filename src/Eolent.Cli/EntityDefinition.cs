@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
 
@@ -31,6 +32,7 @@ internal enum FieldType
 /// <param name="Reference">The entity of the same module whose id this guid field holds (<c>ref=Ticket</c>), or null: the screens then offer a picker of that entity instead of a text box.</param>
 /// <param name="Values">The codes a string field takes (<c>values=Open|InProgress|Closed</c>), a fixed list the code relies on, or null for free text.</param>
 /// <param name="Default">The value a new row takes when the create does not name one (<c>default=Open</c>): one of <paramref name="Values"/>, or null.</param>
+/// <param name="Numbered">Whether the module gives the field its value from a series when the record is created (<c>--number</c>); it is a <see cref="Server"/> field.</param>
 /// <param name="Server">
 /// Whether only the module writes the field (<c>server</c>): it is left out of the create and change requests, their validators, the generated tests' sample bodies and the screens' forms,
 /// and it is in the answer (a booking's status, a supplier's reference, the last error).
@@ -42,7 +44,7 @@ internal enum FieldType
 /// <param name="Sortable">Whether the list was asked to sort by it (<c>sortable</c>, <c>--sortable</c>).</param>
 /// <param name="Filterable">Whether the list was asked to filter by it (<c>filterable</c>, <c>--filterable</c>).</param>
 /// <param name="ReadOnly">The API answers the value and takes none (a column of an imported table that the module or the other application writes): the web definition says so, and the screens show it and leave it off their forms.</param>
-internal sealed record EntityField(string Name, FieldType Type, bool Required, int Length, int Precision, int Scale, string? Reference = null, IReadOnlyList<string>? Values = null, string? Default = null, bool Server = false, bool Long = false, string? Group = null, bool Sortable = false, bool Filterable = false, bool ReadOnly = false)
+internal sealed record EntityField(string Name, FieldType Type, bool Required, int Length, int Precision, int Scale, string? Reference = null, IReadOnlyList<string>? Values = null, string? Default = null, bool Server = false, bool Long = false, string? Group = null, bool Sortable = false, bool Filterable = false, bool ReadOnly = false, bool Numbered = false)
 {
     /// <summary>Whether a client writes the field: it is in the create and change requests.</summary>
     public bool Client => !Server;
@@ -377,10 +379,55 @@ internal sealed partial record EntityDefinition(string Name, string Plural, IRea
     /// </summary>
     public EntityField? Display => DisplayOf(Fields);
 
+    /// <summary>The field numbered from a series (<c>--number</c>), or null.</summary>
+    public EntityField? NumberField => Fields.FirstOrDefault(static f => f.Numbered);
+
+    /// <summary>The number property of each numbered entity this one refers to, by the entity's name: the generated tests set it on the rows they add.</summary>
+    public IReadOnlyDictionary<string, string> ReferredNumbers { get; init; } = new Dictionary<string, string>(StringComparer.Ordinal);
+
+    /// <summary>The number property of an entity of the module that is there, when it is numbered from a series; else null.</summary>
+    public static string? NumberPropertyOf(string moduleFolder, string ns, string entity)
+    {
+        var file = Path.Combine(moduleFolder, ns + ".Domain", entity + ".cs");
+        var match = File.Exists(file) ? NumberKeyProperty().Match(File.ReadAllText(file)) : System.Text.RegularExpressions.Match.Empty;
+        return match.Success ? match.Groups[1].Value : null;
+    }
+
+    /// <summary>
+    /// What a row that a test adds straight through the data layer sets for its number: a value of its own, so that the row waits for no series (which only a create of the module makes). Empty without a number.
+    /// </summary>
+    public static string NumberAssignment(string? property) => property is null ? string.Empty : property + " = Guid.CreateVersion7().ToString(\"N\"), ";
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"public string\? NumberSequenceKey => (\w+)\.Length == 0")]
+    private static partial System.Text.RegularExpressions.Regex NumberKeyProperty();
+
+    /// <summary>The longest number of a series.</summary>
+    public const int NumberLength = 32;
+
+    /// <summary>The field of <c>--number name</c>: a text the module writes, or what is wrong with the name.</summary>
+    public static (EntityField? Field, string? Problem) NumberFieldOf(string name)
+    {
+        var (fields, problem) = ParseFields([name + ":string:" + NumberLength.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
+        if (problem is not null)
+        {
+            return (null, problem);
+        }
+
+        return name.Contains(':', StringComparison.Ordinal)
+            ? (null, "--number takes the name of the field only, such as --number Number")
+            : (fields[0] with { Required = true, Server = true, Numbered = true }, null);
+    }
+
     /// <summary>The display field of a list of fields (see <see cref="Display"/>).</summary>
     public static EntityField? DisplayOf(IReadOnlyList<EntityField> fields)
     {
         ArgumentNullException.ThrowIfNull(fields);
+        // A number from a series is what people call the record.
+        if (fields.FirstOrDefault(static f => f.Numbered) is { } number)
+        {
+            return number;
+        }
+
         var strings = fields.Where(static f => f.Type == FieldType.String && f.Client && !f.Long).ToList();
         var free = strings.Where(static f => f.Values is null).ToList();
         var text = free.Count > 0 ? free : strings;
