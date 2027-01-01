@@ -4,6 +4,7 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ## Unreleased
 
+- **An import added later shows its button.** `eolent import add` and `eolent web sync` put _Import from Excel_ into a list screen that was written before the entity had an import (`@eolent/web import`, from `0.2.0-alpha.21`); a screen changed where the button goes is left and named.
 - **Fixed: `module add` with an import leaves a manifest that is complete.** The import's operation was not in `module.json`, so `--manifests=check` and the module\'s manifest test failed. `module add` now has the test write it, as `entity add` and `import add` do, so for such a module it builds and runs the module\'s tests.
 - **Fixed: an OpenAPI description with a type used twice in one body** had references that pointed nowhere (`#/properties/...`), which code generators refuse. The schema is now written out in each place. A committed golden description with such a type changes.
 - **An issued document of an erased party can be loaded** (spec/load.md section 9.3): a writer names such reference fields in `LoadWriter.ResolvesErased`, and `LoadRecord.RefersToErased(field)` says that one was. The tombstone of a load now keeps the record the erasure left (`eolent_load_tombstone.RecordId`): an application adds a migration.
