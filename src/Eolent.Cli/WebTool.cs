@@ -91,6 +91,13 @@ internal static partial class WebTool
             ? $"--ui of lines writes the record's screens with its lines, and the screens of this application's @eolent/web ({version}) would leave them out: they need {FirstLinesWebVersion} or later. Raise EolentVersion in Directory.Packages.props, or leave out --ui"
             : null;
 
+    /// <summary>The first @eolent/web with <c>import</c>, which puts Import from Excel into written screens.</summary>
+    internal const string FirstImportScreensRelease = "0.2.0-alpha.21";
+
+    /// <summary>Whether @eolent/web of <paramref name="version"/> (or the package of <c>EOLENT_WEB_PACKAGE</c>) has <c>import</c>.</summary>
+    internal static bool CanAddImportButton(string version)
+        => Environment("EOLENT_WEB_PACKAGE") is { Length: > 0 } || !IsOlder(version, FirstImportScreensRelease);
+
     /// <summary>The first @eolent/web that keeps a long text out of the list and shows it in a textarea.</summary>
     internal const string FirstLongTextWebVersion = "0.2.0-alpha.21";
 

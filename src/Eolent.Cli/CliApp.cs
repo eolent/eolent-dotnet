@@ -64,6 +64,7 @@ public sealed partial class CliApp(IProcessRunner runner, TextWriter output, Hos
             A row has the properties of the create request. A reference of the module may be given as a text (partnerId as "partner"): the linked record's key, else its name, or the code or name of a lookup; a record
             named by a short id cannot be looked up, so the row gives its id, as for a department. A row whose key a record has is skipped. Writes the operation and its tests (they need Docker), the permission and
             the manifest; in code changed by hand it says what to add where a place is not found. A repeat changes nothing.
+            A list screen written before gets the Import from Excel button (eolent-web import; `eolent web sync` does the same); a screen changed where the button goes is left and named.
         eolent bulk add <Module> <Entity> [--prefix <Prefix>]
             Delete, change and restore several records of an existing entity in one request (spec/many-rows.md): POST /api/v1/<plural>/actions/delete-many, change-many and restore-many (those the entity has the operation
             for one record of), all records or none; they take <Module>.<Plural>.DeleteMany or .ChangeMany and the permission for one record. change-many sets the properties of the update, without the unique key and

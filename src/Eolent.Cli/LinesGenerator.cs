@@ -734,7 +734,7 @@ internal static class LinesGenerator
                     }
 
                     Guid? id = null;
-                    if (body.TryGetProperty("id", out var named) && named.ValueKind != JsonValueKind.Null)
+                    if (body.EnumerateObject().FirstOrDefault(static p => string.Equals(p.Name, "id", StringComparison.OrdinalIgnoreCase)).Value is { ValueKind: not (JsonValueKind.Undefined or JsonValueKind.Null) } named)
                     {
                         id = named.ValueKind == JsonValueKind.String && Guid.TryParse(named.GetString(), out var key) ? key : throw EolentException.NotFound();
                     }

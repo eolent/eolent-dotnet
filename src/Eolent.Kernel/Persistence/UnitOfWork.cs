@@ -103,6 +103,13 @@ public sealed class UniqueViolationException : Exception
     {
     }
 
+    /// <summary>
+    /// The type, the message, the index and the stack, without the inner exception: loggers write an exception with this, and the database's message holds the values that were sent (SQL Server: the taken
+    /// value). The inner exception is still there for code that asks for it.
+    /// </summary>
+    public override string ToString()
+        => $"{GetType().FullName}: {Message} (index {ConstraintName ?? "unknown"}){Environment.NewLine}{StackTrace}";
+
     /// <summary>The unique index or constraint that rejected the save; null when the database did not say.</summary>
     public string? ConstraintName { get; init; }
 
