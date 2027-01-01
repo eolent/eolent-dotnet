@@ -35,6 +35,9 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase, IBatchWithoutSavepo
     private bool _inItem;
     private bool _skipItemSavepoints;
 
+    /// <inheritdoc />
+    public override bool InBatch => _inBatch;
+
     bool IBatchWithoutSavepoints.SkipItemSavepoints
     {
         set => _skipItemSavepoints = value;
@@ -245,6 +248,7 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase, IBatchWithoutSavepo
                 // A repeated attempt starts from nothing: what the failed one tracked, claimed and published is gone with its rollback.
                 _context.ChangeTracker.Clear();
                 ResetAfterRollback();
+                _services?.GetService<Eolent.Kernel.Errors.Warnings>()?.Forget();
                 // The failed commit took the idempotency claims out of the store and their rows were rolled back with it: the attempt that succeeds must save them.
                 _idempotency?.RestoreTakenClaims();
             }

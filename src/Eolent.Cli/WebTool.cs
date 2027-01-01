@@ -75,6 +75,13 @@ internal static partial class WebTool
     /// <summary>The first @eolent/web with <c>soft-delete</c>, which brings written screens to the soft delete.</summary>
     internal const string FirstSoftDeleteScreensRelease = "0.2.0-alpha.21";
 
+    /// <summary>The first @eolent/web whose list chooses rows (<c>bulk</c> of the definition); an older one ignores it, and its screens are those without it.</summary>
+    internal const string FirstBulkWebVersion = "0.2.0-alpha.21";
+
+    /// <summary>Whether @eolent/web of <paramref name="version"/> (or the package of <c>EOLENT_WEB_PACKAGE</c>) writes screens that choose rows.</summary>
+    internal static bool ShowsBulk(string version)
+        => Environment("EOLENT_WEB_PACKAGE") is { Length: > 0 } || !IsOlder(version, FirstBulkWebVersion);
+
     /// <summary>The first @eolent/web whose screens show and edit the lines of a record (<c>lines</c> of the definition); an older one ignores them.</summary>
     internal const string FirstLinesWebVersion = "0.2.0-alpha.21";
 

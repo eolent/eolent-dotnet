@@ -165,6 +165,11 @@ public static partial class ProblemResponder
             {
                 writer.WriteStartObject();
                 writer.WriteString("code", item.Code);
+                if (item.Confirm is not null)
+                {
+                    writer.WriteString("confirm", item.Confirm);
+                }
+
                 if (item.BodyPath is not null)
                 {
                     writer.WriteString("pointer", item.BodyPath);

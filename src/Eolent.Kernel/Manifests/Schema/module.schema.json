@@ -227,6 +227,11 @@
           "type": "boolean",
           "default": false
         },
+        "bulk": {
+          "description": "Several records can be deleted, changed or restored in one request, all or nothing (spec/many-rows.md, ADR 0051). The entity has a version and a delete or an update, and the module must declare its DeleteMany and ChangeMany permissions; an implementation refuses a manifest without them (the schema cannot enforce it). Implementations that do not support it must refuse to load a manifest that sets it.",
+          "type": "boolean",
+          "default": false
+        },
         "linesOf": {
           "description": "The entity is the lines of this entity of the same module, written as the module's PascalCase name, a dot and the entity name. Its records are written only through the parent's create and update; it has a list and no other operation and no permissions of its own (spec/lines.md, ADR 0046). Implementations that do not support it must refuse to load a manifest that sets it.",
           "type": "string",
@@ -345,6 +350,16 @@
           "type": "array",
           "items": { "type": "string", "pattern": "^[a-z][A-Za-z0-9]*$" },
           "uniqueItems": true
+        },
+        "warning": {
+          "description": "A refusal that a person may confirm (spec/warnings.md); status 400.",
+          "type": "boolean",
+          "default": false
+        },
+        "permission": {
+          "description": "With warning: the tenant permission of the module needed to confirm.",
+          "type": "string",
+          "pattern": "^[A-Z][A-Za-z0-9]*(\\.[A-Z][A-Za-z0-9]*)+$"
         }
       }
     },

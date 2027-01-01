@@ -118,6 +118,8 @@ public static class EolentServiceCollectionExtensions
         services.TryAddScoped<Eolent.Kernel.RecordAccess.IDepartmentMembership, Eolent.Kernel.RecordAccess.NoDepartments>();
         services.TryAddScoped<Eolent.Kernel.RecordAccess.IRecordScopeResolver>(static sp => new Eolent.Kernel.RecordAccess.RecordScopeResolver(sp.GetRequiredService<IModuleCatalog>(), sp.GetRequiredService<IPermissionChecker>(), sp.GetService<Eolent.Kernel.RecordAccess.IDepartmentMembership>()));
         services.TryAddScoped<IFeatureChecker, FeatureChecker>();
+        services.TryAddScoped<Eolent.Kernel.Errors.Warnings>();
+        services.TryAddScoped<Eolent.Kernel.Errors.IWarnings>(static sp => sp.GetRequiredService<Eolent.Kernel.Errors.Warnings>());
         return services;
     }
 

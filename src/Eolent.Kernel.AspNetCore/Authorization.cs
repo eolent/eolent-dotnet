@@ -261,6 +261,8 @@ public sealed partial class AuthorizationMiddleware
     [LoggerMessage(Level = LogLevel.Warning, Message = "The audit entry of a denied attempt on {Operation} could not be recorded")]
     private static partial void LogRecorderFailed(ILogger logger, Exception exception, string operation);
 
+    private static IReadOnlyCollection<string> Confirmations(HttpContext context) => AmbientConfirmation.Parse(context.Request.Headers[AmbientConfirmation.Header]);
+
     /// <summary>Checks the endpoint's requirements, then calls the rest of the pipeline.</summary>
     public async Task InvokeAsync(HttpContext context)
     {
@@ -279,6 +281,7 @@ public sealed partial class AuthorizationMiddleware
             using (AmbientCaller.Use(caller))
             using (AmbientEventContext.Use(CallerEvents.ContextOf(caller, resolvedTenant)))
             using (AmbientAuditOperation.Use(operation))
+            using (AmbientConfirmation.Use(Confirmations(context)))
             using (Eolent.Kernel.RecordAccess.AmbientRecordScope.Use(await ResolveRecordScopeAsync(services, caller, resolvedTenant, context.RequestAborted).ConfigureAwait(false)))
             {
                 await _next(context).ConfigureAwait(false);
@@ -332,6 +335,7 @@ public sealed partial class AuthorizationMiddleware
         using (AmbientCaller.Use(caller))
         using (AmbientEventContext.Use(CallerEvents.ContextOf(caller, resolvedTenant)))
         using (AmbientAuditOperation.Use(operation))
+        using (AmbientConfirmation.Use(Confirmations(context)))
         using (Eolent.Kernel.RecordAccess.AmbientRecordScope.Use(await ResolveRecordScopeAsync(services, caller, resolvedTenant, context.RequestAborted).ConfigureAwait(false)))
         {
             try

@@ -360,6 +360,11 @@ public static class OpenApiDocument
             parameters.Add(new JsonObject { ["name"] = "Idempotency-Key", ["in"] = "header", ["required"] = false, ["description"] = "A key chosen by the client for this request: a repeated request with the same key and body returns the original response, the same key with another body is refused with 422.", ["schema"] = new JsonObject { ["type"] = "string", ["minLength"] = 1, ["maxLength"] = IdempotencyLimits.MaxKeyLength } });
         }
 
+        if (metadata.GetMetadata<EolentWarnsAttribute>() is not null)
+        {
+            parameters.Add(new JsonObject { ["name"] = "Eolent-Confirm", ["in"] = "header", ["required"] = false, ["description"] = "The keys of the warnings that a person confirmed, comma-separated: the confirm values of the errors of the refusal. Send them only after asking the person.", ["schema"] = new JsonObject { ["type"] = "string" } });
+        }
+
         if (metadata.GetMetadata<EolentIfMatchAttribute>() is not null)
         {
             // spec/api-conventions.md section 7: the header is declared as required so that generated clients send it.
@@ -382,6 +387,11 @@ public static class OpenApiDocument
             var content = BodyContentOf(accepts.ContentTypes, bodyType, operation.Method == "PATCH");
 
             description["requestBody"] = new JsonObject { ["required"] = !accepts.IsOptional, ["content"] = content };
+        }
+
+        if (metadata.GetMetadata<EolentRequestSchemaAttribute>() is { } request)
+        {
+            description["requestBody"] = new JsonObject { ["required"] = true, ["content"] = new JsonObject { ["application/json"] = new JsonObject { ["schema"] = request.Schema.DeepClone() } } };
         }
 
         description["responses"] = Responses(operation, metadata, secured, list is not null);

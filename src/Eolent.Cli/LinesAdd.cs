@@ -30,6 +30,7 @@ public sealed partial class CliApp
         ("history", "the changes of lines are in the history of their record: give the record a history (eolent history add)"),
         ("attachments", "a line has no id that lasts beyond its record's saves and no operations of its own, so it has no files"),
         ("owned", "a line is owned as its record is"),
+        ("bulk", "lines are changed and removed through their record"),
         ("import", "an import creates records, not their lines"),
         ("no-import", "an import creates records, not their lines"),
     ];

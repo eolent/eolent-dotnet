@@ -185,6 +185,9 @@ public sealed record ManifestEntity
 
     /// <summary>The entity is the lines of this entity of the same module, written <c>Module.Entity</c> (spec/lines.md).</summary>
     public string? LinesOf { get; init; }
+
+    /// <summary>Several records can be deleted, changed or restored in one request (spec/many-rows.md).</summary>
+    public bool Bulk { get; init; }
 }
 
 /// <summary>Whose rows a person sees: its own (<c>person</c>) or its department's (<c>department</c>).</summary>
@@ -328,6 +331,12 @@ public sealed record ManifestError
     public string? Description { get; init; }
 
     public IReadOnlyList<string> Arguments { get; init; } = [];
+
+    /// <summary>A refusal that a person may confirm (spec/warnings.md).</summary>
+    public bool Warning { get; init; }
+
+    /// <summary>Who may confirm the warning: a tenant permission of the module; null means whoever may run the operation.</summary>
+    public string? Permission { get; init; }
 }
 
 public sealed record ManifestUi

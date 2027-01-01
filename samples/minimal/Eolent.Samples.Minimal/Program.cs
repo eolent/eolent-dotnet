@@ -59,6 +59,7 @@ builder.Services.AddEolent(modules =>
     modules.AddModule(new RegistersModule());
     modules.AddModule(new NotesModule());
     modules.AddModule(new ContractsModule());
+    modules.AddModule(new DealsModule());
     modules.AddModule(new SalesModule());
     if (kafka is not null)
     {
@@ -136,6 +137,7 @@ app.MapEolentWidgets();
 app.MapEolentRegisters();
 app.MapEolentNotes();
 app.MapEolentContracts();
+app.MapEolentDeals();
 app.MapEolentSales();
 SoftDeleteConformance.Map(app, app.Environment);
 if (bench)

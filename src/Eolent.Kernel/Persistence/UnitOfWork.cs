@@ -32,6 +32,9 @@ public interface IUnitOfWork
         return work(cancellationToken);
     }
 
+    /// <summary>Whether this unit of work is running a batch (<see cref="ExecuteBatchAsync{T}"/>).</summary>
+    bool InBatch => false;
+
     /// <summary>
     /// Runs a whole use case in one transaction of the database's default strength (read committed): for a use case that locks the rows it compares and must then see what others have committed, or that
     /// saves in steps (the first gives the key the second needs), all or nothing. A transient failure (a deadlock) repeats <paramref name="work"/> from the start with a clean change tracker, as in
@@ -197,6 +200,9 @@ public abstract class UnitOfWorkBase : IUnitOfWork
         _failed = false;
         _outbox.Clear();
     }
+
+    /// <inheritdoc />
+    public virtual bool InBatch => false;
 
     /// <inheritdoc />
     public virtual Task<T> ExecuteSerializableAsync<T>(Func<CancellationToken, Task<T>> work, CancellationToken cancellationToken)

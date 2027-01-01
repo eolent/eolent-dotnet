@@ -202,6 +202,9 @@ public static partial class EolentIncomingWebhooks
         var logger = services.GetRequiredService<ILoggerFactory>().CreateLogger("Eolent.IncomingWebhooks");
         var cancellation = context.RequestAborted;
 
+        // Nobody can confirm a warning for a message of another system (spec/warnings.md section 6).
+        using var confirmation = AmbientConfirmation.Use(null);
+
         // 1. The body, capped while it is read.
         var body = await ReadBodyAsync(context.Request, options.MaxBodyBytes, cancellation).ConfigureAwait(false);
 

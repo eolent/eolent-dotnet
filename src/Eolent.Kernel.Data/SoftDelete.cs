@@ -104,6 +104,15 @@ public sealed class SoftDeleteOperations<TContext>(TContext context, IUnitOfWork
         return entity;
     }
 
+    /// <summary>Restores like <see cref="RestoreAsync{T}(object, CancellationToken)"/>, when the deleted record still has the version the person saw (spec/many-rows.md section 4).</summary>
+    /// <exception cref="EolentException">404: there is no deleted record with that key that the caller sees. 412: it has another version.</exception>
+    public async Task<T> RestoreAsync<T>(object id, string version, CancellationToken cancellationToken)
+        where T : class, ISoftDeletable, IVersioned
+    {
+        var entity = await FindDeletedAsync<T>(id, cancellationToken).ConfigureAwait(false) ?? throw EolentException.NotFound();
+        return string.Equals(entity.Version, version, StringComparison.Ordinal) ? await RestoreAsync<T>(id, cancellationToken).ConfigureAwait(false) : throw EolentException.PreconditionFailed();
+    }
+
     /// <summary>Removes the deleted record with this key for good, running the deletion handlers (the files of the record go with it).</summary>
     /// <exception cref="EolentException">404: there is no deleted record with that key that the caller sees.</exception>
     public async Task PurgeAsync<T>(object id, CancellationToken cancellationToken)
