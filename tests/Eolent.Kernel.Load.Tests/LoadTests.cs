@@ -1,6 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Threading.Tasks;
 using Eolent.Kernel.AspNetCore;
 using Eolent.Kernel.Manifests;
 using Eolent.Kernel.Modules;
@@ -39,6 +42,33 @@ public sealed class LoadTests
     }
 
     [Theory]
+    [InlineData("from")]
+    [InlineData("key")]
+    [InlineData("record")]
+    [InlineData("at")]
+    [InlineData("kind")]
+    [InlineData("kind.column")]
+    [InlineData("kind.map")]
+    public void A_history_entry_without_a_part_it_is_read_by_is_refused_before_anything_is_read(string part)
+    {
+        var mapping = JsonNode.Parse(
+            """
+            { "mappingVersion": "1", "source": "oldshop", "timeZone": "UTC",
+              "entities": [{ "target": "Sales.Invoice", "from": "invoices", "key": ["id"], "fields": { "number": { "column": "number" } } }],
+              "history": [{ "entity": "Sales.Invoice", "table": "invoices", "from": "changes", "key": ["id"], "record": ["invoice_id"], "at": "changed_at",
+                "kind": { "column": "action", "map": { "U": "update" } }, "changes": [] }] }
+            """)!;
+        var history = mapping["history"]![0]!.AsObject();
+        Assert.NotNull(LoadMapping.Parse(mapping.ToJsonString()));
+
+        var path = part.Split('.');
+        Assert.True((path.Length == 1 ? history : history[path[0]]!.AsObject()).Remove(path[^1]));
+        var refused = Assert.Throws<LoadRefusedException>(() => LoadMapping.Parse(mapping.ToJsonString()));
+
+        Assert.Contains("/history/0", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
     [InlineData(null)]
     [InlineData("SECRET")]
     [InlineData("not base64 SECRET!")]
@@ -50,6 +80,29 @@ public sealed class LoadTests
         Assert.Contains("EOLENT_LOAD_KEY", refused.Message, StringComparison.Ordinal);
         Assert.DoesNotContain("SECRET", refused.ToString(), StringComparison.Ordinal);
         Assert.DoesNotContain("U0VD", refused.ToString(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("plain", "plain")]
+    [InlineData("'quoted", "'quoted")]
+    [InlineData("=1+1", "'=1+1")]
+    [InlineData("'=1+1", "''=1+1")]
+    [InlineData("'", "'")]
+    public void A_cell_held_back_from_a_spreadsheet_is_read_back_as_it_was(string value, string written)
+    {
+        Assert.Equal(written, LoadCsv.Guard(value));
+        Assert.Equal(value, LoadCsv.Unguard(written));
+    }
+
+    [Theory]
+    [InlineData("[]")]
+    [InlineData("""[{ "field": "name", "compare": "lowercase" }]""")]
+    public void A_merge_rule_that_compares_nothing_or_in_an_unknown_way_is_refused(string by)
+    {
+        var mapping = System.Text.Json.Nodes.JsonNode.Parse(Resource("valid-invoices"))!;
+        mapping["merge"]![0]!["by"] = System.Text.Json.Nodes.JsonNode.Parse(by);
+
+        Assert.Contains("/merge/0/by", Assert.Throws<LoadRefusedException>(() => LoadMapping.Parse(mapping.ToJsonString())).Message, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -83,8 +136,8 @@ public sealed class LoadTests
         using var services = new ServiceCollection().AddLogging().AddEolent(static b => b.AddModule(new ShopModule())).BuildServiceProvider();
         var writers = new LoadWriter[]
         {
-            new LoadWriter<Item> { Module = "shop", Entity = "Item", Create = static (_, _, record, _) => System.Threading.Tasks.Task.FromResult(record.Id) },
-            new LoadWriter<Item> { Module = "shop", Entity = "Rate", Create = static (_, _, record, _) => System.Threading.Tasks.Task.FromResult(record.Id) },
+            new LoadWriter<Item> { Module = "shop", Entity = "Item", RecordType = typeof(Item), Create = static (_, _, record, _) => System.Threading.Tasks.Task.FromResult(record.Id) },
+            new LoadWriter<Item> { Module = "shop", Entity = "Rate", RecordType = typeof(Item), Create = static (_, _, record, _) => System.Threading.Tasks.Task.FromResult(record.Id) },
         };
         var mapping = LoadMapping.Parse($$"""{ "mappingVersion": "1", "source": "old", "timeZone": "Europe/Prague"{{rest}}, "entities": [ { {{entry}}, "fields": { {{fields}} } } ] }""");
         return LoadPlan.Build(mapping, writers, [], services.GetRequiredService<IModuleCatalog>());
@@ -101,6 +154,8 @@ public sealed class LoadTests
     [InlineData("\"name\": { \"column\": \"other.title\" }", null, "", "does not read")]
     [InlineData("\"name\": { \"column\": \"title\" }, \"colour\": { \"column\": \"c\" }", null, "", "not a field")]
     [InlineData("\"count\": { \"column\": \"n\" }", null, "", "name")]
+    [InlineData(Name, null, ", \"history\": [ { \"entity\": \"Shop.Item\", \"table\": \"items\", \"from\": \"log\", \"key\": [\"id\"], \"record\": [\"item\"], \"at\": \"at\", \"user\": \"api_key\", \"kind\": { \"column\": \"k\", \"map\": { \"U\": \"update\" } }, \"changes\": [ { \"field\": \"name\", \"new\": \"v\", \"confirmed\": true } ] } ]", "secret")]
+    [InlineData(Name, null, ", \"history\": [ { \"entity\": \"Shop.Item\", \"table\": \"items\", \"from\": \"log\", \"key\": [\"id\"], \"record\": [\"item\"], \"at\": \"at\", \"kind\": { \"column\": \"k\", \"map\": { \"U\": \"update\" } }, \"changes\": [ { \"field\": \"colour\", \"new\": \"v\", \"confirmed\": true } ] } ]", "not a field")]
     public void A_mapping_that_does_not_fit_the_application_is_refused_before_anything_is_read(string fields, string? entry, string rest, string problem)
     {
         var refused = Assert.Throws<LoadRefusedException>(() => entry is null ? Plan(fields, rest: rest) : Plan(fields, entry, rest));
@@ -108,13 +163,11 @@ public sealed class LoadTests
         Assert.Contains(problem, refused.Message, StringComparison.Ordinal);
     }
 
-    // What a mapping asks for is done or refused, never left out without a word.
     [Theory]
-    [InlineData("series", "[]")]
-    [InlineData("merge", "[]")]
-    [InlineData("checks", "[]")]
-    public void A_part_that_is_not_built_yet_is_refused(string part, string value)
-        => Assert.Contains($"\"{part}\" is not built", Assert.Throws<LoadRefusedException>(() => Plan(Name, rest: $", \"{part}\": {value}")).Message, StringComparison.Ordinal);
+    [InlineData("\"name\": { \"column\": \"a\", \"round\": true }", "\"round\" is for a decimal field")]
+    [InlineData("\"name\": { \"user\": \"a\" }", "needs the \"users\" part")]
+    public void A_rule_that_does_not_fit_its_field_is_refused(string fields, string message)
+        => Assert.Contains(message, Assert.Throws<LoadRefusedException>(() => Plan(fields)).Message, StringComparison.Ordinal);
 
     private static PreparedRow Prepare(string fields, params object?[] row)
     {
@@ -173,6 +226,80 @@ public sealed class LoadTests
     }
 
     public sealed record Item(string Name, int? Count = null);
+
+    [Fact]
+    public async Task A_folder_gives_rows_with_the_same_key_one_after_another_also_when_the_key_is_in_a_joined_table()
+    {
+        var folder = System.IO.Directory.CreateTempSubdirectory("eolent-load-").FullName;
+        try
+        {
+            var none = System.Threading.CancellationToken.None;
+            await System.IO.File.WriteAllTextAsync(System.IO.Path.Combine(folder, "item.json"), """[{"id":1,"code_id":10},{"id":2,"code_id":20},{"id":3,"code_id":11}]""", none);
+            await System.IO.File.WriteAllTextAsync(System.IO.Path.Combine(folder, "code.json"), """[{"id":10,"text":"B"},{"id":20,"text":"A"},{"id":11,"text":"B"}]""", none);
+            await using var snapshot = await new FolderLoadSource(folder).OpenAsync(none);
+            var read = new LoadRead { From = "item", Joins = [new LoadJoin("code", "id", "code_id")], Columns = [new LoadColumn(0, "text"), new LoadColumn(null, "id")], KeyLength = 1, IsSecret = static _ => false };
+
+            var rows = new System.Collections.Generic.List<string>();
+            await foreach (var row in snapshot.ReadAsync(read, none))
+            {
+                rows.Add($"{row[0]}{row[1]}");
+            }
+
+            Assert.Equal(["A2", "B1", "B3"], rows);
+        }
+        finally
+        {
+            System.IO.Directory.Delete(folder, true);
+        }
+    }
+
+    private static PlanEntry Invoices() => new(
+        new MappingEntry { Target = "Sales.Invoice", From = "invoices" },
+        new LoadWriter<object> { Module = "sales", Entity = "Invoice", RecordType = typeof(object), Create = static (_, _, _, _) => Task.FromResult(Guid.Empty) },
+        "Sales.Invoice");
+
+    [Fact]
+    public void History_of_an_entity_in_no_manifest_is_refused()
+    {
+        var problems = new List<string>();
+        var mapping = new LoadMapping { Source = "oldshop", TimeZone = "UTC" };
+
+        var built = PlanHistory.Build(mapping, [new MappingHistory { Entity = "Sales.Invoice", Table = "invoices", From = "changes" }], [Invoices()], [], problems);
+
+        Assert.Empty(built);
+        Assert.Contains("in no manifest", Assert.Single(problems), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("missing", "Eolent.Validation.Required")]
+    [InlineData("unreadable", "Eolent.Validation.Invalid")]
+    [InlineData("other", "Eolent.Validation.UnknownValue")]
+    public void A_history_row_says_what_is_wrong_with_its_kind(string kind, string code)
+    {
+        var history = new PlanHistory
+        {
+            Mapping = new MappingHistory
+            {
+                Entity = "Sales.Invoice",
+                Table = "invoices",
+                From = "changes",
+                Key = ["id"],
+                Record = ["invoice"],
+                At = "at",
+                Kind = new MappingHistoryKind("action", new Dictionary<string, string> { ["U"] = "update" }),
+            },
+            Entry = Invoices(),
+            Columns = new Dictionary<string, int> { ["id"] = 0, ["invoice"] = 1, ["at"] = 2, ["action"] = 3 },
+            Changes = [],
+            Read = new LoadRead { From = "changes", Columns = [], KeyLength = 1, IsSecret = static _ => false },
+        };
+        var plan = new LoadPlan { Entries = [], TimeZone = TimeZoneInfo.Utc, Series = [], History = [history] };
+        object? value = kind switch { "missing" => null, "unreadable" => LoadBadValue.Instance, _ => "X" };
+
+        var prepared = LoadHistoryValues.Prepare(plan, "oldshop", history, [1, 2, "2024-01-01T10:00:00", value]);
+
+        Assert.Equal((code, "action"), (prepared.Rejection?.Code, prepared.Rejection?.Field));
+    }
 
     private sealed class ShopModule : IEolentModule
     {

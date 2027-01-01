@@ -34,6 +34,7 @@ Then follow [Getting started](https://github.com/eolent/eolent-dotnet/blob/main/
 - [Getting started](https://github.com/eolent/eolent-dotnet/blob/main/docs/getting-started.md) and the [ticket-tracker tutorial](https://github.com/eolent/eolent-dotnet/blob/main/docs/tutorial-ticket-tracker.md)
 - [Stability and upgrades](https://github.com/eolent/eolent-dotnet/blob/main/docs/stability.md) and the [changelog](https://github.com/eolent/eolent-dotnet/blob/main/CHANGELOG.md)
 - [The data layer](https://github.com/eolent/eolent-dotnet/blob/main/docs/data-layer.md)
+- [Screens over an existing database](https://github.com/eolent/eolent-dotnet/blob/main/docs/database-first.md): from a read-only user to sign-in, and what is not safe
 - [The specification, the architecture decisions and the module guide](https://github.com/eolent/eolent) in the hub
 - [AGENTS.md](https://github.com/eolent/eolent-dotnet/blob/main/AGENTS.md): the layout of this repository and the rules for changing it
 

@@ -3,15 +3,16 @@
 # eolent-module --external true, and the whole solution restores from the feed, builds with warnings as errors, passes its tests (the module's and the architecture tests) and its host
 # starts far enough to check the manifest operations against the endpoints. Then every combination of --tenancy single|multi and --auth oidc|own is generated, built and started far enough to describe its API,
 # and the former name eolent-saas is checked to give the multi application.
-# Usage: build/check-templates-external.sh   (run from the repository root, after a restore and a build)
+# Usage: build/check-templates-external.sh   (run from the repository root; it builds Release first)
 set -euo pipefail
+"$(dirname "$0")/build-release.sh"
 
 root="$(pwd)"
 work="$(mktemp -d)"
-uninstall() { dotnet new uninstall Eolent.Templates >/dev/null 2>&1 || true; dotnet new uninstall "$root/templates/eolent-app" >/dev/null 2>&1 || true; dotnet new uninstall "$root/templates/eolent-module" >/dev/null 2>&1 || true; }
+# The template engine keeps what `dotnet new install` adds under the CLI home: a home of its own leaves the templates installed on this machine alone, and goes away with $work.
+export DOTNET_CLI_HOME="$work/home" DOTNET_GENERATE_ASPNET_CERTIFICATE=false
 # A process that is still shutting down can write into the folder while it is removed ("Directory not empty"): that must not fail a check whose steps all passed.
-trap 'rm -rf "$work" || { sleep 2; rm -rf "$work" || true; }; uninstall' EXIT
-uninstall
+trap 'rm -rf "$work" || { sleep 2; rm -rf "$work" || true; }' EXIT
 feed="$work/feed"
 mkdir -p "$feed"
 # A cache of its own: the packages of this run have the same version as an earlier run, and the global cache would hand out the old ones.
@@ -57,6 +58,17 @@ if (cd repo-clash && "$eolent" new Acme --here >/dev/null 2>&1); then echo "eole
 [[ "$(cat repo-clash/.editorconfig)" == "mine" && ! -e repo-clash/Acme.slnx ]] || { echo "eolent new --here changed a folder that it refused."; exit 1; }
 rm -rf here-app not-empty not-empty.out clash repo repo.out repo-clash
 cd Acme
+# The feed is named before the first module: module add may restore, and the released packages have the same version as the ones packed here.
+cat > nuget.config <<NUGET
+<?xml version="1.0" encoding="utf-8"?>
+<configuration>
+  <packageSources>
+    <clear />
+    <add key="local" value="$feed" />
+    <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+  </packageSources>
+</configuration>
+NUGET
 "$eolent" module add Billing --entity Invoice --plural Invoices >/dev/null
 again=$("$eolent" module add Billing --entity Invoice --plural Invoices --json) || { echo "The second module add failed: $again"; exit 1; }
 if echo "$again" | grep -q '"status": "done"'; then echo "The second module add changed something."; exit 1; fi
@@ -89,17 +101,6 @@ echo "2b. The module follows the namespace layout the kernel derives its root fr
 grep -qE '^namespace Acme\.Billing\.Api;' src/Acme.Billing/Acme.Billing.Api/BillingModule.cs || { echo "The module class is not in the namespace Acme.Billing.Api."; exit 1; }
 grep -qE '^namespace Acme\.Billing\.Domain;' src/Acme.Billing/Acme.Billing.Domain/Invoice.cs || { echo "The entity is not in the namespace Acme.Billing.Domain."; exit 1; }
 
-cat > nuget.config <<NUGET
-<?xml version="1.0" encoding="utf-8"?>
-<configuration>
-  <packageSources>
-    <clear />
-    <add key="local" value="$feed" />
-    <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
-  </packageSources>
-</configuration>
-NUGET
-
 echo "3. Restore from the feed, build with warnings as errors, test."
 dotnet restore Acme.slnx >/dev/null
 dotnet build Acme.slnx --no-restore -c Release 2>&1 | grep -E "error|warn|Build succeeded" | sort -u | head -20
@@ -112,7 +113,7 @@ dotnet format style Acme.slnx --no-restore --verify-no-changes || { echo "The ge
 # One test project at a time (-m:1): in parallel, the summary lines of two projects can interleave and lose an assembly name, and the checks below read those names.
 tests=$(dotnet test Acme.slnx --no-build -c Release -m:1 2>&1) || { echo "$tests"; exit 1; }
 echo "$tests" | grep -E "Passed!|Failed"
-echo "$tests" | grep -qE "Passed!.* Passed: +17,.*Acme.Billing.Tests" || { echo "Expected 17 module tests (the first entity is written by the generator, which adds the tests of the list search and of filter[id] and the two API tests: another tenant cannot read or change a row, a person without the permission is refused)."; exit 1; }
+echo "$tests" | grep -qE "Passed!.* Passed: +19,.*Acme.Billing.Tests" || { echo "Expected 19 module tests (the first entity is written by the generator, which adds the tests of the list search, of its paging and of filter[id], the test that the loading operation is refused outside a load, and the two API tests: another tenant cannot read or change a row, a person without the permission is refused)."; exit 1; }
 echo "$tests" | grep -qE "Passed!.*Acme.Orders.Tests" || { echo "The module with fields did not pass its tests."; exit 1; }
 echo "$tests" | grep -qE "Passed!.* Passed: +6,.*Acme.Architecture.Tests" || { echo "Expected 6 architecture tests."; exit 1; }
 

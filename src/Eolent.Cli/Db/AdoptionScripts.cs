@@ -461,6 +461,8 @@ internal static partial class AdoptionScripts
 
     private static ScriptStep SqlServerLocked(string title, string condition, string statement) => new(title, $"""
         DECLARE @attempt int = 0;
+        -- In a transaction of the caller nothing is tried again: the error goes to the caller, who rolls back the whole.
+        DECLARE @outer int = @@TRANCOUNT;
         WHILE 1 = 1
         BEGIN
           BEGIN TRY
@@ -470,10 +472,10 @@ internal static partial class AdoptionScripts
             BREAK;
           END TRY
           BEGIN CATCH
-            IF @@TRANCOUNT > 0 ROLLBACK;
+            IF @outer = 0 AND @@TRANCOUNT > 0 ROLLBACK;
             -- A statement that failed in its transaction has not come to the line that resets this.
             SET XACT_ABORT OFF;
-            IF ERROR_NUMBER() NOT IN (1222, 1205) OR @attempt >= {Attempts}
+            IF @outer > 0 OR ERROR_NUMBER() NOT IN (1222, 1205) OR @attempt >= {Attempts}
             BEGIN
               SET LOCK_TIMEOUT -1;
               THROW;
@@ -534,7 +536,7 @@ internal static partial class AdoptionScripts
             """);
         yield return SqlServerLocked($"{entry.Table}: give new rows an identifier",
             $"NOT EXISTS (SELECT 1 FROM sys.default_constraints d JOIN sys.columns c ON c.object_id = d.parent_object_id AND c.column_id = d.parent_column_id WHERE d.parent_object_id = OBJECT_ID({id}) AND c.name = N'eolent_id')",
-            $"ALTER TABLE {table} ADD CONSTRAINT {Ms(AdoptionMarks.DefaultName(entry.Table))} DEFAULT NEWSEQUENTIALID() FOR [eolent_id]");
+            $"ALTER TABLE {table} ADD CONSTRAINT {Ms(AdoptionMarks.DefaultName(entry.Table))} DEFAULT NEWID() FOR [eolent_id]");
         yield return new ScriptStep($"{entry.Table}: give the existing rows an identifier, {SqlServerBatch} at a time", $"""
             DECLARE @last {keyType}, @max {keyType}, @upto {keyType}, @attempt int = 0;
             SET LOCK_TIMEOUT {LockTimeoutMilliseconds};

@@ -238,3 +238,48 @@ public sealed class EolentPermissionNotHeldException : EolentException
     /// <summary>One item per permission that the caller does not hold.</summary>
     public IReadOnlyList<ValidationItem> Items { get; }
 }
+
+/// <summary>
+/// <c>409 Eolent.RefusedByDatabase</c> (spec/error-format.md section 4b): a rule of an existing database, which another application owns, refused a write to a table of an imported entity, and nothing was written.
+/// The answer says no more than that. The database's message is not kept: it may hold the values that were sent.
+/// </summary>
+public sealed class DatabaseRefusedException : EolentException
+{
+    /// <summary>Creates the exception.</summary>
+    public DatabaseRefusedException(string errorCode, string? tableName, string? constraintName)
+        : base("Eolent.RefusedByDatabase", 409, $"The existing database refused a write: error {errorCode}, constraint {constraintName ?? "(not given)"}, table {tableName ?? "(not given)"}.")
+    {
+        ErrorCode = errorCode;
+        TableName = tableName;
+        ConstraintName = constraintName;
+    }
+
+    /// <summary>Creates the exception.</summary>
+    public DatabaseRefusedException()
+        : this("(not given)", null, null)
+    {
+    }
+
+    /// <summary>Creates the exception.</summary>
+    public DatabaseRefusedException(string message)
+        : base("Eolent.RefusedByDatabase", 409, message)
+    {
+        ErrorCode = "(not given)";
+    }
+
+    /// <summary>Creates the exception.</summary>
+    public DatabaseRefusedException(string message, Exception innerException)
+        : base("Eolent.RefusedByDatabase", 409, message, innerException)
+    {
+        ErrorCode = "(not given)";
+    }
+
+    /// <summary>The database's code of the error: the SQLSTATE on PostgreSQL, the error number on SQL Server.</summary>
+    public string ErrorCode { get; }
+
+    /// <summary>The table, where the database names it apart from a text that may hold values.</summary>
+    public string? TableName { get; }
+
+    /// <summary>The constraint, where the database names it apart from a text that may hold values.</summary>
+    public string? ConstraintName { get; }
+}
