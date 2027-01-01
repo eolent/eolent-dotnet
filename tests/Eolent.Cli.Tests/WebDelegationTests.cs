@@ -99,7 +99,7 @@ public sealed class WebDelegationTests : IDisposable
               "fields": [
                 { "name": "title", "type": "string", "required": true, "length": 120 },
                 { "name": "estimate", "type": "int", "required": false },
-                { "name": "cost", "type": "decimal", "required": false },
+                { "name": "cost", "type": "decimal", "required": false, "scale": 4 },
                 { "name": "done", "type": "bool", "required": true },
                 { "name": "due", "type": "date", "required": false },
                 { "name": "closedAt", "type": "datetime", "required": false },

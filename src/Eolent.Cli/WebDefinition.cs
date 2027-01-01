@@ -131,7 +131,7 @@ internal static class WebDefinition
     /// The definition of <paramref name="entity"/> as the file holds it (two-space indentation, a final newline), of <paramref name="version"/>: version 1 has no values, default or plural of a
     /// reference (the screens then show a text box and the referred record's id; the server still checks the values).
     /// </summary>
-    public static string Text(string module, EntityDefinition entity, IReadOnlyDictionary<string, ReferenceTarget> targets, int version = Version, bool attachments = false, bool import = false, bool imported = false, bool createdAt = true, bool search = true, bool listFilters = true, IReadOnlyList<string>? sameRecordAs = null, string? display = null, IReadOnlyList<string>? columns = null, bool history = false, IReadOnlyList<string>? bulk = null)
+    public static string Text(string module, EntityDefinition entity, IReadOnlyDictionary<string, ReferenceTarget> targets, int version = Version, bool attachments = false, bool import = false, bool imported = false, bool createdAt = true, bool search = true, bool listFilters = true, IReadOnlyList<string>? sameRecordAs = null, string? display = null, IReadOnlyList<string>? columns = null, bool history = false, IReadOnlyList<string>? bulk = null, bool menu = true)
     {
         ArgumentNullException.ThrowIfNull(entity);
         ArgumentNullException.ThrowIfNull(targets);
@@ -178,6 +178,17 @@ internal static class WebDefinition
                 json.WriteString("name", field.Wire);
                 json.WriteString("type", TypeName(field.Type));
                 json.WriteBoolean("required", field.Required);
+                // The places of an amount, so that the screens write 879.00, and no grouping for a number people use (an order number): 1238, not 1,238.
+                if (version >= 2 && field.Type == FieldType.Decimal && field.Precision > 0)
+                {
+                    json.WriteNumber("scale", field.Scale);
+                }
+
+                if (version >= 2 && field.Type is FieldType.Int or FieldType.Long && (field.PeopleNumber || field.Name == entity.Key))
+                {
+                    json.WriteBoolean("grouping", false);
+                }
+
                 if (field.ReadOnly)
                 {
                     json.WriteBoolean("readOnly", true);
@@ -273,6 +284,11 @@ internal static class WebDefinition
 
                     json.WriteEndArray();
                 }
+            }
+
+            if (!menu && version >= 2)
+            {
+                json.WriteBoolean("menu", false);
             }
 
             if (!createdAt)
