@@ -67,7 +67,17 @@ public sealed partial class CliApp
         {
             var props = Path.Combine(root, "Directory.Packages.props");
             session.Edit(host, "reference " + KafkaPackage, static xml => HostWiring.AddPackageReference(xml, KafkaPackage));
+            if (session.Failed)
+            {
+                return null;
+            }
+
             session.Edit(props, "the version of " + KafkaPackage, static xml => HostWiring.AddPackageVersion(xml, KafkaPackage));
+            if (session.Failed)
+            {
+                return null;
+            }
+
             wired = session.Edit(program, "the Kafka module", HostWiring.AddKafka);
             if (session.Failed)
             {
