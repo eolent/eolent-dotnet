@@ -144,7 +144,7 @@ internal sealed record ImportShape(string Entity, string Plural, IReadOnlyList<E
 
     private static bool HasKeyWithin(string? store) => store is not null && UniqueIndex().Match(store).Groups["parent"].Success;
 
-    private static Regex UniqueIndex() => Pattern(@"HasIndex\(static e => new \{ e\.TenantId, (?:e\.(?<parent>\w+), )?e\.(?<key>\w+) \}\)\.IsUnique\(\)");
+    private static Regex UniqueIndex() => Pattern(@"HasIndex\(static e => new \{ e\.TenantId, (?:e\.(?<parent>\w+), )?e\.(?<key>(?!LegacyId\b)\w+) \}\)\.IsUnique\(\)");
 
     private static bool IsLookup(string ns, string entity, Func<string, string?> read)
         => read($"{ns}.Application/{entity}Seed.cs") is not null || (read($"{ns}.Application/{entity}Service.cs")?.Contains("CodeTakenAsync(", StringComparison.Ordinal) ?? false);

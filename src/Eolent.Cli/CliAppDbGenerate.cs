@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Eolent.Cli.Db;
@@ -58,18 +59,39 @@ public sealed partial class CliApp
             return "the host project " + host + " does not exist; name it with --host or run the command in the application.";
         }
 
+        var importFolder = Path.Combine(session.WorkingDirectory, "import");
+        var recordFile = GeneratedRecord.PathOf(importFolder, module);
+        GeneratedRecord? record;
+        try
+        {
+            record = File.Exists(recordFile) ? GeneratedRecord.Parse(await File.ReadAllTextAsync(recordFile).ConfigureAwait(false), recordFile) : null;
+        }
+        catch (ImportException exception)
+        {
+            session.Fail(exception.Message);
+            return null;
+        }
+
         var inRepository = File.Exists(Path.Combine(root, "src", "Eolent.Kernel", "Eolent.Kernel.csproj"));
         var external = args.Get("external") is not null ? args.Flag("external") : !inRepository;
-        var prefix = args.Get("prefix") ?? (host is not null ? Path.GetFileNameWithoutExtension(host).Replace(".Host", string.Empty, StringComparison.Ordinal) : inRepository ? "Eolent" : null);
+        var prefix = args.Get("prefix") ?? record?.Prefix ?? (host is not null ? Path.GetFileNameWithoutExtension(host).Replace(".Host", string.Empty, StringComparison.Ordinal) : inRepository ? "Eolent" : null);
         if (prefix is null)
         {
             return "give --prefix (no host project to take it from)";
         }
 
         var projectFolder = Path.Combine(root, "src", prefix + "." + module);
-        if (Directory.Exists(projectFolder))
+        // A record without its module is of code that was moved away: the module is generated anew.
+        var repeat = Directory.Exists(projectFolder) && record is not null;
+        if (repeat && (record!.Prefix != prefix || (args.Get("external") is not null && record.External != external)))
         {
-            session.Fail($"{projectFolder} exists, and generated code is never rewritten: move it away, or import into another --module");
+            return $"the module was generated with --prefix {record.Prefix} --external {(record.External ? "true" : "false")}: leave them out";
+        }
+
+        external = repeat ? record!.External : external;
+        if (Directory.Exists(projectFolder) && record is null)
+        {
+            session.Fail($"{projectFolder} exists and there is no {recordFile} that says what of it was generated: code is never rewritten without that, so nothing of it is changed. Move it away, or import into another --module");
             return null;
         }
 
@@ -86,17 +108,20 @@ public sealed partial class CliApp
             return null;
         }
 
-        var (others, readable) = await ModelsAsync(session, Path.Combine(session.WorkingDirectory, "import"), installed).ConfigureAwait(false);
+        var (others, readable) = await ModelsAsync(session, importFolder, installed).ConfigureAwait(false);
         if (!readable)
         {
             return null;
         }
 
+        // A host that issues its own tokens and has nothing that answers "what may I do" gets the endpoint from this module, or the web project cannot sign anyone in.
+        var program = host is null ? null : Path.Combine(Path.GetDirectoryName(host)!, "Program.cs");
+        var access = repeat ? record!.Access : program is not null && HostWiring.NeedsAccessEndpoint(program);
         IReadOnlyList<GenFile> files;
         try
         {
             files = ImportGenerator.Files(prefix, model, VersionToken,
-                (other, entity) => WebDefinition.Target(Path.Combine(root, "src", prefix + "." + other), entity), installed, others);
+                (other, entity) => WebDefinition.Target(Path.Combine(root, "src", prefix + "." + other), entity), installed, others, access);
         }
         catch (ImportException exception)
         {
@@ -110,24 +135,99 @@ public sealed partial class CliApp
         }
 
         string Target(GenFile generated) => Path.GetFullPath(Path.Combine(generated.Test ? tests : projectFolder, generated.Path));
-        if (files.Select(Target).FirstOrDefault(File.Exists) is { } there)
+        if (!repeat && files.Select(Target).FirstOrDefault(File.Exists) is { } there)
         {
             session.Fail($"{there} exists, and generated code is never rewritten: move it away, or import into another --module");
             return null;
         }
 
-        var first = model.Entities[0];
-        // Only what this run makes is ever removed.
-        var placeholders = Placeholders(projectFolder, tests, prefix + "." + module, first.Name).Where(static f => !File.Exists(f)).ToList();
-        await session.RunAsync(root, "dotnet", "new", "eolent-module", "-n", module, "--entity", first.Name, "--plural", first.Plural, "--prefix", prefix, "--external", external ? "true" : "false").ConfigureAwait(false);
-        if (session.Failed)
+        // The screens are asked for: the web project and Node are there before anything is written.
+        string? web = null;
+        if (args.Flag("ui"))
         {
-            session.Hint("If the template is missing: dotnet new install Eolent.Templates");
-            return null;
+            web = WebProject(root, session.WorkingDirectory, args.Get("web"), out var webProblem);
+            if (webProblem is not null)
+            {
+                return webProblem;
+            }
+
+            if (!session.DryRun && await WebTool.ProblemAsync(session, root, WebTool.ApplicationVersion(root)).ConfigureAwait(false) is { } nodeProblem)
+            {
+                session.Fail(nodeProblem);
+                return null;
+            }
         }
 
-        WriteModule(session, files, Target, placeholders, Path.Combine(projectFolder, $"{prefix}.{module}.Api", "module.json"));
-        SortUsings(session, [projectFolder, tests]);
+        var manifestFile = Path.Combine(projectFolder, $"{prefix}.{module}.Api", "module.json");
+        var next = new GeneratedRecord { Prefix = prefix, External = external, Access = access, Report = model.Report };
+        string Relative(string path) => Path.GetRelativePath(root, path).Replace('\\', '/');
+        var newEntities = model.Entities;
+        var first = model.Entities[0];
+        if (repeat)
+        {
+            var before = OldModel(record!.Report);
+            newEntities = [.. model.Entities.Where(e => before is null || before.Entities.All(x => x.Name != e.Name))];
+            foreach (var change in SchemaChanges.Compare(record.Report, model.Report, generated: true).Where(static c => c.Stop))
+            {
+                session.Record(new ReportStep("change", change.What, "stop", change.Means));
+            }
+
+            var version = ModuleVersion(manifestFile);
+            Dictionary<string, string>? old = null;
+            if (before is not null)
+            {
+                try
+                {
+                    old = ImportGenerator.Files(prefix, before, VersionToken, (other, entity) => WebDefinition.Target(Path.Combine(root, "src", prefix + "." + other), entity), installed, others, access)
+                        .ToDictionary(f => Relative(Target(f)), f => Session.Normalize(f.Path, f.Text.Replace(VersionToken, version, StringComparison.Ordinal)), StringComparer.Ordinal);
+                }
+                catch (Exception exception) when (exception is ImportException or InvalidOperationException or KeyNotFoundException or NullReferenceException or ArgumentException)
+                {
+                    // Without the earlier text the difference to make by hand is between the file as it is and the new one.
+                }
+            }
+
+            var rendered = files.ToDictionary(f => Relative(Target(f)), f => Session.Normalize(f.Path, f.Text.Replace(VersionToken, version, StringComparison.Ordinal)), StringComparer.Ordinal);
+            var patch = UpdateModule(session, root, rendered, old, record, next);
+            if (patch.Length > 0)
+            {
+                WritePatch(session, importFolder, module, patch);
+            }
+        }
+        else
+        {
+            // Only what this run makes is ever removed.
+            var placeholders = Placeholders(projectFolder, tests, prefix + "." + module, first.Name).Where(static f => !File.Exists(f)).ToList();
+            await session.RunAsync(root, "dotnet", "new", "eolent-module", "-n", module, "--entity", first.Name, "--plural", first.Plural, "--prefix", prefix, "--external", external ? "true" : "false").ConfigureAwait(false);
+            if (session.Failed)
+            {
+                session.Hint("If the template is missing: dotnet new install Eolent.Templates");
+                return null;
+            }
+
+            var version = ModuleVersion(manifestFile);
+            WriteModule(session, files, Target, placeholders, manifestFile);
+            SortUsings(session, [projectFolder, tests]);
+            foreach (var generated in files)
+            {
+                var path = Target(generated);
+                next.Files[Relative(path)] = new GeneratedFile { Generated = GeneratedRecord.Hash(Session.Normalize(path, generated.Text.Replace(VersionToken, version, StringComparison.Ordinal))) };
+            }
+        }
+
+        if (model.Writes)
+        {
+            var api = Path.Combine(projectFolder, $"{prefix}.{module}.Api", $"{prefix}.{module}.Api.csproj");
+            if (File.Exists(api))
+            {
+                session.Edit(api, "embed the texts of the module", EmbedTexts);
+            }
+            else
+            {
+                session.Skip("edit", api, "the template creates this file; embed the texts of the module");
+            }
+        }
+
         foreach (var other in model.OtherModules)
         {
             var infrastructure = Path.Combine(projectFolder, $"{prefix}.{module}.Infrastructure", $"{prefix}.{module}.Infrastructure.csproj");
@@ -163,11 +263,23 @@ public sealed partial class CliApp
         else
         {
             var hostFolder = Path.GetDirectoryName(host)!;
-            var program = Path.Combine(hostFolder, "Program.cs");
             var include = Path.GetRelativePath(hostFolder, Path.Combine(projectFolder, prefix + "." + module, prefix + "." + module + ".csproj")).Replace('/', '\\');
             if (session.Edit(host, "reference " + prefix + "." + module, text => HostWiring.AddProjectReference(text, include)) && File.Exists(program))
             {
-                session.Edit(program, "register and map " + module, text => HostWiring.AddEndpointMapping(HostWiring.AddModuleRegistration(HostWiring.AddUsing(text, prefix + "." + module + ".Api"), module), module));
+                session.Edit(program!, "register and map " + module, text => HostWiring.AddEndpointMapping(HostWiring.AddModuleRegistration(HostWiring.AddUsing(text, prefix + "." + module + ".Api"), module), module));
+                if (access)
+                {
+                    session.Edit(program!, "map GET /api/v1/me/access", text => HostWiring.AddAccessEndpoint(text, model.Key));
+                    var operations = Path.Combine(tests, "ManifestOperationsTests.cs");
+                    if (File.Exists(operations))
+                    {
+                        session.Edit(operations, "map the access endpoint in the manifest test", text => HostWiring.AddAccessEndpointToTest(text, module, model.Key));
+                    }
+                    else
+                    {
+                        session.Skip("edit", operations, "the template creates this file; map the access endpoint in the manifest test");
+                    }
+                }
             }
             else if (!File.Exists(program))
             {
@@ -175,9 +287,42 @@ public sealed partial class CliApp
             }
         }
 
+        // A module that this one refers to may serve the access endpoint: its manifest lists the operation, so this test maps it too.
+        var test = Path.Combine(tests, "ManifestOperationsTests.cs");
+        foreach (var other in installed)
+        {
+            var manifest = Path.Combine(root, "src", prefix + "." + other, prefix + "." + other + ".Api", "module.json");
+            if (HostWiring.AccessKey(manifest) is { } key)
+            {
+                if (File.Exists(test))
+                {
+                    session.Edit(test, "map the access endpoint of " + other + " in the manifest test", text => HostWiring.AddAccessEndpointToTest(text, other, key));
+                }
+                else
+                {
+                    session.Skip("edit", test, "the template creates this file; map the access endpoint of " + other + " in the manifest test");
+                }
+            }
+        }
+
+        // The files of this run as the command leaves them, after its own edits: what a later run takes for untouched.
+        if (!session.DryRun)
+        {
+            foreach (var (path, entry) in next.Files)
+            {
+                var full = Path.Combine(root, path);
+                if (File.Exists(full) && (!repeat || entry.Written.Length > 0))
+                {
+                    entry.Written = GeneratedRecord.Hash(await File.ReadAllTextAsync(full).ConfigureAwait(false));
+                }
+            }
+
+            WriteOutput(session, recordFile, next.ToJson());
+        }
+
         if (!session.Failed)
         {
-            session.Next.Add($"run import/{module}.adopt.{model.Report.Database}.sql on the database (and adopt-window, when there is one, in a maintenance window); import/{module}.rollback.{model.Report.Database}.sql takes it back");
+            session.Next.Add($"`eolent db adopt --module {module} --apply` runs import/{module}.adopt.{model.Report.Database}.sql on the database (--window for adopt-window, when there is one, in a maintenance window; --rollback takes it back)");
             if (BoundTenantStep(host, model.Key) is { } setting)
             {
                 session.Next.Add(setting);
@@ -186,10 +331,142 @@ public sealed partial class CliApp
             session.Next.Add($"dotnet test tests/{prefix}.{module}.Tests   (needs Docker; this command did not build or test what it generated)");
         }
 
+        if (web is not null && !session.Failed)
+        {
+            // Screens that exist are a person's to keep: only a new entity gets them.
+            foreach (var entity in newEntities)
+            {
+                await AddWebScreensAsync(session, root, web, projectFolder, entity.Name).ConfigureAwait(false);
+                if (session.Failed)
+                {
+                    break;
+                }
+            }
+
+            if (repeat && !session.Failed)
+            {
+                NameStaleScreens(session, root, web, projectFolder, model.Entities.Except(newEntities));
+            }
+        }
+
         return null;
     }
 
+    // Screens are written once. Where the definition of an entity that has them changed in this run, they show what it was: say so, and how to write them again.
+    private static void NameStaleScreens(Session session, string root, string web, string projectFolder, IEnumerable<GenEntity> entities)
+    {
+        var changed = entities
+            .Select(e => (e.Name, Definition: Path.GetFullPath(WebDefinition.PathOf(projectFolder, e.Name))))
+            .Where(e => session.Steps.Any(s => s.Action is "replace" or "keep" && s.Target == e.Definition))
+            .ToList();
+        if (changed.Count == 0)
+        {
+            return;
+        }
+
+        string Relative(string path) => Path.GetRelativePath(root, path).Replace('\\', '/');
+        session.Next.Add($"The screens of {string.Join(", ", changed.Select(static e => e.Name))} are left as they are, although what defines them changed. To write them again, run for each "
+            + $"`npx --yes --package {WebTool.PackageSpec(WebTool.ApplicationVersion(root))} eolent-web screens --definition <definition> --web {Relative(web)}`, delete the files that it names as different and that you have not changed, and run it again. "
+            + "Definitions: " + string.Join(", ", changed.Select(e => Relative(e.Definition))));
+    }
+
     private const string VersionToken = "0.0.0-of-the-template";
+
+    // The model of the report the module was generated from; null when this version of the command line cannot make it.
+    private static GenModule? OldModel(ImportReport report)
+    {
+        try
+        {
+            return ImportModel.Build(ImportReport.Parse(report.ToJson(), "the record of what was generated"));
+        }
+        catch (Exception exception) when (exception is ImportException or InvalidOperationException or KeyNotFoundException or NullReferenceException or ArgumentException)
+        {
+            return null;
+        }
+    }
+
+    // A second run: a file that is as it was written is replaced or removed, a new one is written, and a person's file is left and named. The difference that is left to make by hand.
+    private static string UpdateModule(Session session, string root, Dictionary<string, string> rendered, Dictionary<string, string>? old, GeneratedRecord record, GeneratedRecord next)
+    {
+        var patch = new StringBuilder();
+        var done = session.DryRun ? "planned" : "done";
+        foreach (var path in rendered.Keys.Union(record.Files.Keys).Order(StringComparer.Ordinal))
+        {
+            var full = Path.GetFullPath(Path.Combine(root, path));
+            var current = File.Exists(full) ? File.ReadAllText(full) : null;
+            var currentHash = current is null ? null : GeneratedRecord.Hash(current);
+            var entry = record.Files.GetValueOrDefault(path);
+            var untouched = entry is not null && currentHash == entry.Written;
+            if (!rendered.TryGetValue(path, out var text))
+            {
+                if (untouched)
+                {
+                    Remove(session, full);
+                }
+                else if (current is not null)
+                {
+                    session.Record(new ReportStep("keep", full, "by hand", "it is no longer generated, and it was changed after it was: remove it, or what it says of what is gone"));
+                }
+
+                continue;
+            }
+
+            var hash = GeneratedRecord.Hash(text);
+            var earlier = old?.GetValueOrDefault(path);
+            var same = entry is not null && (entry.Generated == hash || (earlier is not null && GeneratedRecord.Hash(earlier) == hash));
+            var kept = next.Files[path] = new GeneratedFile { Generated = hash, Written = untouched ? entry!.Written : "" };
+            if (same)
+            {
+                continue;
+            }
+
+            if (entry is null && current is null)
+            {
+                session.WriteFile(full, text);
+                kept.Written = hash;
+            }
+            else if (current is null)
+            {
+                // A file that a person removed stays removed, and no patch is made against what is not there.
+                session.Record(new ReportStep("keep", full, "by hand", "it was removed after it was generated, so it is not written again"));
+            }
+            else if (untouched || currentHash == hash)
+            {
+                if (currentHash != hash)
+                {
+                    session.ReplaceFile(full, text, "as it was generated, so it is generated anew");
+                }
+
+                kept.Written = hash;
+            }
+            else
+            {
+                // The difference from what was generated before to what is generated now; where that text is not known, from the file as it is.
+                var exact = earlier is not null && entry is not null && GeneratedRecord.Hash(earlier) == entry.Generated;
+                patch.Append(UnifiedDiff.Of(path, exact ? earlier! : current, text));
+                session.Record(new ReportStep("keep", full, "by hand", "it was changed after it was generated: it is left as it is, make the difference of the patch by hand"));
+            }
+        }
+
+        if (!session.Steps.Any(s => s.Action is "create" or "replace" or "delete" or "keep" && s.Status is "by hand" || s.Status == done && s.Action is "create" or "replace" or "delete"))
+        {
+            session.Skip("replace", "the generated files", "nothing that is generated changed");
+        }
+
+        return patch.ToString();
+    }
+
+    // A patch that was not yet made by hand is not overwritten by the next.
+    private static void WritePatch(Session session, string folder, string module, string patch)
+    {
+        var file = Path.Combine(folder, module + ".patch");
+        for (var number = 2; File.Exists(file); number++)
+        {
+            file = Path.Combine(folder, $"{module}.{number}.patch");
+        }
+
+        session.WriteFile(file, patch);
+    }
 
     // The entity the template makes, which the generated files replace.
     private static IEnumerable<string> Placeholders(string projectFolder, string tests, string p, string entity)

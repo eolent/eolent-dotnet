@@ -12,6 +12,7 @@
   "Eolent.MethodNotAllowed.Title": "Metoda není povolena",
   "Eolent.NotAcceptable.Title": "Nepřijatelné",
   "Eolent.PreconditionFailed.Title": "Předpoklad nebyl splněn",
+  "Eolent.RefusedByDatabase.Title": "Stávající databáze záznam odmítla; nic nebylo zapsáno",
   "Eolent.PayloadTooLarge.Title": "Tělo požadavku je příliš velké",
   "Eolent.UnsupportedMediaType.Title": "Nepodporovaný typ média",
   "Eolent.IdempotencyKeyReuse.Title": "Klíč idempotence byl použit s jiným požadavkem",

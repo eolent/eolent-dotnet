@@ -314,7 +314,9 @@ public sealed partial class CliApp
         }
 
         const string Commit = "        _store.Add(entity);\n        await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);\n";
-        var method = Regex.Match(code, $@"\bCreateAsync\(\s*Create{entity}\s+(?<request>\w+)\s*,", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+        // An entity with a loading operation commits in AddAsync, which its CreateAsync calls.
+        var method = Regex.Match(code, $@"\bAddAsync\(\s*Create{entity}\s+(?<request>\w+)\s*,", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+        method = method.Success ? method : Regex.Match(code, $@"\bCreateAsync\(\s*Create{entity}\s+(?<request>\w+)\s*,", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
         var at = method.Success ? code.IndexOf(Commit, method.Index, StringComparison.Ordinal) : -1;
         var next = method.Success ? code.IndexOf("\n    }\n", method.Index, StringComparison.Ordinal) : -1;
 
@@ -437,19 +439,22 @@ public sealed partial class CliApp
             session.WriteFile(path, Add("{}"));
         }
 
-        EditImport(session, files.PathOf($"{ns}.Api/{ns}.Api.csproj"), "embed the texts of the module", csproj =>
-        {
-            if (csproj.Contains("Include=\"i18n", StringComparison.Ordinal))
-            {
-                return csproj;
-            }
+        EditImport(session, files.PathOf($"{ns}.Api/{ns}.Api.csproj"), "embed the texts of the module", EmbedTexts);
+    }
 
-            const string Item = "  <ItemGroup>\n    <EmbeddedResource Include=\"i18n\\**\\*.json\" LogicalName=\"i18n/%(RecursiveDir)%(Filename)%(Extension)\" />\n  </ItemGroup>\n\n";
-            var end = csproj.LastIndexOf("</Project>", StringComparison.Ordinal);
-            return end < 0
-                ? throw new InvalidOperationException("no </Project>; embed the texts by hand: <EmbeddedResource Include=\"i18n\\**\\*.json\" LogicalName=\"i18n/%(RecursiveDir)%(Filename)%(Extension)\" />")
-                : csproj.Insert(end, Item);
-        });
+    /// <summary>The Api project of a module with the lines that embed its texts; unchanged when it embeds them already.</summary>
+    internal static string EmbedTexts(string csproj)
+    {
+        if (csproj.Contains("Include=\"i18n", StringComparison.Ordinal))
+        {
+            return csproj;
+        }
+
+        const string Item = "  <ItemGroup>\n    <EmbeddedResource Include=\"i18n\\**\\*.json\" LogicalName=\"i18n/%(RecursiveDir)%(Filename)%(Extension)\" />\n  </ItemGroup>\n\n";
+        var end = csproj.LastIndexOf("</Project>", StringComparison.Ordinal);
+        return end < 0
+            ? throw new InvalidOperationException("no </Project>; embed the texts by hand: <EmbeddedResource Include=\"i18n\\**\\*.json\" LogicalName=\"i18n/%(RecursiveDir)%(Filename)%(Extension)\" />")
+            : csproj.Insert(end, Item);
     }
 
     private static string DefaultResource(string? manifest)

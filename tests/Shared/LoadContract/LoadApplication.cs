@@ -29,6 +29,17 @@ namespace Eolent.Kernel.Data.LoadContract;
 // A small application of invented shops: customers and their invoices, with creates that publish, send and queue, as a real module does.
 public sealed record InvoiceAdded(Guid CustomerId, decimal Total) : IDomainEvent;
 
+// Parts of a record inside one another: a number in the inner one is checked like any other.
+public sealed class Terms
+{
+    public Discount Discount { get; set; } = new();
+}
+
+public sealed class Discount
+{
+    public decimal Rate { get; set; }
+}
+
 public sealed class Invoice : AggregateRoot, ITenantScoped
 {
     public Guid TenantId { get; set; }
@@ -39,6 +50,8 @@ public sealed class Invoice : AggregateRoot, ITenantScoped
 
     public decimal Total { get; set; }
 
+    public Terms Terms { get; set; } = new();
+
     public DateOnly IssuedOn { get; set; }
 
     public DateTimeOffset? PaidAt { get; set; }
@@ -48,6 +61,7 @@ public sealed class Invoice : AggregateRoot, ITenantScoped
     public static Invoice Add(Guid id, CreateInvoice request)
     {
         var invoice = new Invoice { Id = id, CustomerId = request.CustomerId, Number = request.Number, Total = request.Total, IssuedOn = request.IssuedOn, PaidAt = request.PaidAt?.ToUniversalTime(), SellerId = request.SellerId };
+        invoice.Terms.Discount.Rate = request.DiscountRate ?? 0;
         invoice.Raise(new InvoiceAdded(request.CustomerId, request.Total));
         return invoice;
     }
@@ -112,7 +126,7 @@ public sealed class LineNumber : ITenantScoped, IRequiresNumber
 
 public sealed record CreateCustomer(string Code, string Name, string? Note = null, Guid? ReferredById = null, Guid? SellerId = null);
 
-public sealed record CreateInvoice(Guid CustomerId, string Number, decimal Total, DateOnly IssuedOn, DateTimeOffset? PaidAt = null, Guid? SellerId = null);
+public sealed record CreateInvoice(Guid CustomerId, string Number, decimal Total, DateOnly IssuedOn, DateTimeOffset? PaidAt = null, Guid? SellerId = null, decimal? DiscountRate = null);
 
 public sealed record CreateDeal(string Title);
 
@@ -157,6 +171,7 @@ public sealed class LoadContext(DbContextOptions<LoadContext> options, ITenantCo
             e.Property(i => i.Id).ValueGeneratedNever();
             e.Property(i => i.Number).HasMaxLength(30);
             e.Property(i => i.Total).HasPrecision(12, 2);
+            e.ComplexProperty(i => i.Terms, t => t.ComplexProperty(x => x.Discount, d => d.Property(x => x.Rate).HasPrecision(5, 2)));
         });
         modelBuilder.Entity<LineNumber>().Property(l => l.Id).ValueGeneratedNever();
         modelBuilder.Entity<Deal>().Property(d => d.Id).ValueGeneratedNever();
@@ -190,6 +205,8 @@ public sealed class Switches
     public Func<IServiceProvider, Guid, Task>? BeforeUpdate { get; set; }
 
     public Func<IServiceProvider, Guid, Task>? BeforeDelete { get; set; }
+
+    public Func<IServiceProvider, Guid, Task>? AfterDelete { get; set; }
 }
 
 // The users of the tenants, as the identity module of an application knows them.
@@ -242,7 +259,7 @@ internal sealed class SalesModule : IEolentModule
             { "name": "Sales.Projects.ReadAll", "description": "Read all projects." },
             { "name": "Sales.Projects.WriteAll", "description": "Change all projects." }
           ],
-          "entities": [{ "name": "Customer", "softDelete": true }, { "name": "Invoice" },
+          "entities": [{ "name": "Customer", "softDelete": true, "sensitiveProperties": ["note"] }, { "name": "Invoice" },
             { "name": "Deal", "recordAccess": { "rule": "person", "readAll": "Sales.Deals.ReadAll", "writeAll": "Sales.Deals.WriteAll" } },
             { "name": "Project", "recordAccess": { "rule": "person", "readAll": "Sales.Projects.ReadAll", "writeAll": "Sales.Projects.WriteAll" } }],
           "events": [{ "name": "sales.customer.created", "direction": "publishes", "entity": "Customer" }] }
@@ -258,7 +275,7 @@ internal sealed class SalesModule : IEolentModule
 
 internal static class SalesWriters
 {
-    public static void AddSalesWriters(this IServiceCollection services, bool updates = true)
+    public static void AddSalesWriters(this IServiceCollection services, bool updates = true, bool deletesInvoices = false, bool resolvesErased = false)
     {
         services.AddEolentLoadWriter(new LoadWriter<CreateCustomer>
         {
@@ -275,7 +292,7 @@ internal static class SalesWriters
                 return Task.CompletedTask;
             },
         });
-        services.AddEolentLoadWriter(new LoadWriter<CreateInvoice> { Module = "sales", Entity = "Invoice", RecordType = typeof(Invoice), MayMark = ["Sales.Invoices.NegativeTotal"], Create = CreateInvoiceAsync });
+        services.AddEolentLoadWriter(new LoadWriter<CreateInvoice> { Module = "sales", Entity = "Invoice", RecordType = typeof(Invoice), MayMark = ["Sales.Invoices.NegativeTotal", "Sales.Invoices.CustomerErased"], ResolvesErased = resolvesErased ? ["customerId"] : [], MayLeaveOut = ["Sales.Invoices.NothingToBill"], Create = CreateInvoiceAsync, Delete = deletesInvoices ? DeleteInvoiceAsync : null });
         services.AddEolentLoadWriter(new LoadWriter<CreateDeal> { Module = "sales", Entity = "Deal", RecordType = typeof(Deal), Create = CreateDealAsync, Delete = DeleteDealAsync });
         services.AddEolentLoadWriter(new LoadWriter<CreateProject>
         {
@@ -371,6 +388,13 @@ internal static class SalesWriters
         await services.GetRequiredService<IUnitOfWork>().CommitAsync(cancellationToken);
     }
 
+    public static async Task DeleteInvoiceAsync(IServiceProvider services, Guid id, CancellationToken cancellationToken)
+    {
+        var db = services.GetRequiredService<LoadContext>();
+        db.Invoices.Remove(await db.Invoices.SingleAsync(i => i.Id == id, cancellationToken));
+        await services.GetRequiredService<IUnitOfWork>().CommitAsync(cancellationToken);
+    }
+
     public static async Task DeleteDealAsync(IServiceProvider services, Guid id, CancellationToken cancellationToken)
     {
         var db = services.GetRequiredService<LoadContext>();
@@ -408,6 +432,10 @@ internal static class SalesWriters
 
         db.Projects.Remove(project);
         await services.GetRequiredService<IUnitOfWork>().CommitAsync(cancellationToken);
+        if (services.GetRequiredService<Switches>().AfterDelete is { } after)
+        {
+            await after(services, id);
+        }
     }
 
     public static async Task<Guid> CreateDealAsync(IServiceProvider services, CreateDeal request, LoadRecord record, CancellationToken cancellationToken)
@@ -435,6 +463,17 @@ internal static class SalesWriters
         if (request.Total > 1_000_000)
         {
             record.Mark("Sales.Invoices.TooLarge", "total");
+        }
+
+        if (record.RefersToErased("customerId"))
+        {
+            record.Mark("Sales.Invoices.CustomerErased", "customerId");
+        }
+
+        // Nothing to write; and a code that the writer does not name.
+        if (request.Total == 0)
+        {
+            record.LeaveOut(request.Number == "INV-2" ? "Sales.Invoices.Empty" : "Sales.Invoices.NothingToBill");
         }
 
         var db = services.GetRequiredService<LoadContext>();
