@@ -71,6 +71,9 @@ public sealed class EntityAddTests : IDisposable
         Assert.Contains("return Results.NoContent();", endpoints, StringComparison.Ordinal);
         Assert.Contains("A_deleted_customer_is_removed_and_committed", Read("../../tests/Acme.Billing.Tests/CustomerServiceTests.cs"), StringComparison.Ordinal);
         Assert.Contains("A_removed_row_is_gone_after_the_save", Read("../../tests/Acme.Billing.Tests/CustomerStoreTests.cs"), StringComparison.Ordinal);
+        // The entity is the application's own: its screens say nothing of another application.
+        using var definition = JsonDocument.Parse(Read("entities/Customer.json"));
+        Assert.False(definition.RootElement.TryGetProperty("externalChanges", out _));
         using var manifest = JsonDocument.Parse(File.ReadAllText(Api("module.json")));
         Assert.Contains(manifest.RootElement.GetProperty("permissions").EnumerateArray(), static p => p.GetProperty("name").GetString() == "Billing.Customers.Delete" && p.GetProperty("parent").GetString() == "Billing.Customers");
     }
@@ -267,6 +270,15 @@ public sealed class EntityAddTests : IDisposable
     }
 
     [Fact]
+    public async Task A_reload_of_a_department_entity_also_takes_the_department_away()
+    {
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--owned", "department", "--field", "name:string:required"));
+
+        var service = await File.ReadAllTextAsync(Directory.GetFiles(_root, "CustomerService.cs", SearchOption.AllDirectories).Single());
+        Assert.Contains("if (request.DepartmentId != entity.DepartmentId)", service, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_required_server_field_without_a_default_is_refused_only_when_the_entity_has_the_native_create()
     {
         var (fields, _) = EntityDefinition.ParseFields(["code:string:required", "lastError:string:required:server", "status:string:required:server:values=Pending|Done:default=Pending"]);
@@ -295,6 +307,35 @@ public sealed class EntityAddTests : IDisposable
         Assert.Equal("Title", EntityDefinition.DisplayOf(first)!.Name);
     }
 
+    [Fact]
+    public async Task A_list_is_sorted_and_filtered_by_the_fields_asked_for()
+    {
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--field", "limit:decimal:required", "--field", "since:date:filterable", "--field", "code:string", "--sortable", "limit", "--filterable", "code"));
+        var module = Path.Combine(_root, "src", "Acme.Billing");
+        var endpoints = File.ReadAllText(Path.Combine(module, "Acme.Billing.Api", "CustomerEndpoints.cs"));
+        Assert.Contains("Sortable = [\"createdAt\", \"name\", \"limit\"],", endpoints, StringComparison.Ordinal);
+        Assert.Contains("new ListFilterSpec(\"since\", ListFilterType.Date, Range: true), new ListFilterSpec(\"code\", ListFilterType.Text)]", endpoints, StringComparison.Ordinal);
+        Assert.Contains("request.ValuesOf<DateOnly>(\"since\"), request.TextsOf(\"code\"), request.Search, sort.Property, !sort.Descending);", endpoints, StringComparison.Ordinal);
+        var store = File.ReadAllText(Path.Combine(module, "Acme.Billing.Infrastructure", "CustomerStore.cs"));
+        Assert.Contains("entity.HasIndex(static e => new { e.TenantId, e.Limit, e.Id });", store, StringComparison.Ordinal);
+        Assert.Contains("entity.HasIndex(static e => new { e.TenantId, e.Since });", store, StringComparison.Ordinal);
+        Assert.Contains("items = items.WhereValue(static e => e.Since, filter.Since);", store, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("--sortable", "note", "cannot be sortable: a list is not sorted by a secret or by long text")]
+    [InlineData("--sortable", "apiToken", "cannot be sortable: a list is not sorted by a secret or by long text")]
+    [InlineData("--sortable", "done", "cannot be sortable: a yes-or-no or an id gives no order")]
+    [InlineData("--sortable", "due", "add :required")]
+    [InlineData("--filterable", "note", "cannot be filterable")]
+    [InlineData("--filterable", "nothing", "names no field of the entity")]
+    [InlineData("--filterable", "story", "does not fit into an index")]
+    public async Task A_sort_or_filter_that_cannot_work_is_refused(string option, string field, string reason)
+    {
+        Assert.Equal(2, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--field", "note:text", "--field", "apiToken:secret", "--field", "done:bool:required", "--field", "due:date", "--field", "story:string:600", option, field));
+        Assert.Contains(reason, _output.ToString(), StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("status:int:values=Open|Closed", "values=A|B|C is for a string field")]
     [InlineData("status:string:values=open|Closed", "values=A|B|C is for a string field")]
@@ -303,7 +344,7 @@ public sealed class EntityAddTests : IDisposable
     [InlineData("status:string:default=Open", "is not one of its values")]
     [InlineData("status:string:values=Open|Closed:default=Pending", "is not one of its values")]
     [InlineData("status:string:5:values=Open|InProgress", "is longer than the field")]
-    [InlineData("status:string:values=Open:values=Closed", "is not required, server, a length")]
+    [InlineData("status:string:values=Open:values=Closed", "is not required, server, sortable, filterable, a length")]
     public void Values_that_cannot_work_are_refused_with_the_reason(string text, string reason)
     {
         var (_, problem) = EntityDefinition.ParseFields(["title:string:required", text]);
@@ -431,7 +472,7 @@ public sealed class EntityAddTests : IDisposable
         var module = Path.Combine(_root, "src", "Acme.Billing");
         var endpoints = File.ReadAllText(Path.Combine(module, "Acme.Billing.Api", "OrderEndpoints.cs"));
         Assert.Contains("Filterable = [new ListFilterSpec(\"id\", ListFilterType.Uuid), new ListFilterSpec(\"customerId\", ListFilterType.Uuid), new ListFilterSpec(\"payerId\", ListFilterType.Uuid)],", endpoints, StringComparison.Ordinal);
-        Assert.Contains("var filter = new OrderFilter(Ids(request, \"id\"), Ids(request, \"customerId\"), Ids(request, \"payerId\"));", endpoints, StringComparison.Ordinal);
+        Assert.Contains("var filter = new OrderFilter(Ids(request, \"id\"), Ids(request, \"customerId\"), Ids(request, \"payerId\"), request.Search, sort.Property, !sort.Descending);", endpoints, StringComparison.Ordinal);
         var service = File.ReadAllText(Path.Combine(module, "Acme.Billing.Application", "OrderService.cs"));
         Assert.Contains("ICustomerLookup customerLookup)", service, StringComparison.Ordinal);
         Assert.Contains("if (request.CustomerId is { } customerId && await _customerLookup.GetAsync(customerId, cancellationToken).ConfigureAwait(false) is null)", service, StringComparison.Ordinal);
@@ -475,6 +516,13 @@ public sealed class EntityAddTests : IDisposable
         Assert.Contains("var referredCustomerId = await AddCustomerAsync(host, tenant);", order, StringComparison.Ordinal);
         Assert.Contains("A_customerId_of_another_tenant_is_refused_at_its_pointer", order, StringComparison.Ordinal);
         Assert.Equal(1, File.ReadAllText(project).Split("Eolent.Kernel.Testing").Length - 1);
+
+        // An entity of two words: every call of its tests, the search too, goes to the path its endpoints serve.
+        Assert.Equal(0, await RunAsync("entity", "add", "PaymentTerm", "--module", "Billing", "--field", "name:string:required"));
+        var term = File.ReadAllText(Path.Combine(tests, "PaymentTermApiTests.cs"));
+        Assert.Contains("MapGet(\"/api/v1/payment-terms\"", File.ReadAllText(Api("PaymentTermEndpoints.cs")), StringComparison.Ordinal);
+        Assert.Contains("var search = \"/api/v1/payment-terms?limit=2", term, StringComparison.Ordinal);
+        Assert.DoesNotContain("paymentterms", term, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -487,8 +535,8 @@ public sealed class EntityAddTests : IDisposable
         Assert.Contains("services.AddEolentTenantSeed<PrioritySeed>();", File.ReadAllText(Api("BillingModule.cs")), StringComparison.Ordinal);
         Assert.Contains("using Eolent.Kernel.Tenants;", File.ReadAllText(Api("BillingModule.cs")), StringComparison.Ordinal);
         var endpoints = File.ReadAllText(Api("PriorityEndpoints.cs"));
-        Assert.Contains("Sortable = [\"createdAt\", \"sortOrder\"],", endpoints, StringComparison.Ordinal);
-        Assert.Contains("return await ListInOrderAsync(context, service, codec, request).ConfigureAwait(false);", endpoints, StringComparison.Ordinal);
+        Assert.Contains("Sortable = [\"createdAt\", \"name\", \"sortOrder\"],", endpoints, StringComparison.Ordinal);
+        Assert.Contains(".By(\"sortOrder\", static e => e.SortOrder);", File.ReadAllText(Path.Combine(module, "Acme.Billing.Application", "PriorityStore.cs")), StringComparison.Ordinal);
         Assert.Contains("entity.HasIndex(static e => new { e.TenantId, e.Code }).IsUnique();", File.ReadAllText(Path.Combine(module, "Acme.Billing.Infrastructure", "PriorityStore.cs")), StringComparison.Ordinal);
         var serviceTests = File.ReadAllText(Path.Combine(_root, "tests", "Acme.Billing.Tests", "PriorityServiceTests.cs"));
         Assert.Contains("The_starting_rows_are_added_once_in_their_order", serviceTests, StringComparison.Ordinal);
@@ -559,7 +607,7 @@ public sealed class EntityAddTests : IDisposable
         Assert.DoesNotContain("Customers.Create", endpoints, StringComparison.Ordinal);
         Assert.Contains("MapPatch", endpoints, StringComparison.Ordinal);
         Assert.Contains("using System.Text.Json;", endpoints, StringComparison.Ordinal);
-        Assert.Contains("public async Task<Customer> CreateAsync(", File.ReadAllText(Path.Combine(module, "Acme.Billing.Application", "CustomerService.cs")), StringComparison.Ordinal);
+        Assert.Contains("public Task<Customer> CreateAsync(", File.ReadAllText(Path.Combine(module, "Acme.Billing.Application", "CustomerService.cs")), StringComparison.Ordinal);
         var manifest = File.ReadAllText(Path.Combine(module, "Acme.Billing.Api", "module.json"));
         Assert.DoesNotContain("Billing.Customers.Create", manifest, StringComparison.Ordinal);
         Assert.Contains("Billing.Customers.Update", manifest, StringComparison.Ordinal);
@@ -832,6 +880,47 @@ public sealed class EntityAddTests : IDisposable
     {
         Assert.Throws<InvalidOperationException>(() => ModuleWiring.AddRegistration("class X { }", "Customer"));
         Assert.Throws<InvalidOperationException>(() => ModuleWiring.AddEndpointMapping("class X { }", "Customer", "Billing"));
+    }
+
+    [Fact]
+    public async Task An_entity_whose_path_another_module_serves_is_refused_and_nothing_is_written()
+    {
+        var other = Path.Combine(_root, "src", "Acme.Stock", "Acme.Stock.Api");
+        Directory.CreateDirectory(other);
+        File.WriteAllText(Path.Combine(other, "module.json"), "{\"name\":\"stock\",\"operations\":[{\"path\":\"/api/v1/units\"}]}");
+
+        Assert.Equal(2, await RunAsync("entity", "add", "Unit", "--module", "Billing", "--field", "name:string:required"));
+        Assert.Contains("/api/v1/units is already served by the module stock", _output.ToString(), StringComparison.Ordinal);
+        Assert.False(File.Exists(Api("UnitEndpoints.cs")));
+        Assert.False(File.Exists(Path.Combine(_root, "src", "Acme.Billing", "Acme.Billing.Domain", "Unit.cs")));
+        Assert.Equal(2, await RunAsync("module", "add", "Warehouse", "--entity", "Unit"));
+        Assert.False(Directory.Exists(Path.Combine(_root, "src", "Acme.Warehouse")));
+
+        Assert.Equal(0, await RunAsync("entity", "add", "Unit", "--plural", "BillingUnits", "--module", "Billing", "--field", "name:string:required"));
+    }
+
+    [Fact]
+    public async Task An_entity_with_the_plural_of_another_entity_of_the_same_module_is_refused()
+    {
+        Assert.Equal(0, await RunAsync("entity", "add", "Unit", "--module", "Billing", "--field", "name:string:required"));
+        Assert.Equal(2, await RunAsync("entity", "add", "Gadget", "--plural", "Units", "--module", "Billing", "--field", "name:string:required"));
+        Assert.Contains("/api/v1/units is already served by this module (UnitEndpoints.cs)", _output.ToString(), StringComparison.Ordinal);
+        Assert.False(File.Exists(Api("GadgetEndpoints.cs")));
+        // The entity itself is run again as before.
+        Assert.Equal(0, await RunAsync("entity", "add", "Unit", "--module", "Billing", "--field", "name:string:required"));
+    }
+
+    [Fact]
+    public async Task A_dry_run_on_a_host_never_restored_runs_nothing_and_says_that_packages_were_not_checked()
+    {
+        var host = Path.Combine(_root, "src", "Acme.Host");
+        Directory.CreateDirectory(host);
+        File.WriteAllText(Path.Combine(host, "Acme.Host.csproj"), "<Project><ItemGroup><PackageReference Include=\"Eolent.Kernel\" /></ItemGroup></Project>");
+
+        Assert.Equal(0, await RunAsync("entity", "add", "Unit", "--module", "Billing", "--field", "name:string:required", "--dry-run"));
+
+        Assert.Contains("a dry run restores nothing", _output.ToString(), StringComparison.Ordinal);
+        Assert.False(Directory.Exists(Path.Combine(host, "obj")));
     }
 
     private sealed class Recorder : IProcessRunner

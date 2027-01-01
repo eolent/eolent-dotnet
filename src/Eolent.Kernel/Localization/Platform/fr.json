@@ -12,6 +12,7 @@
   "Eolent.MethodNotAllowed.Title": "Méthode non autorisée",
   "Eolent.NotAcceptable.Title": "Non acceptable",
   "Eolent.PreconditionFailed.Title": "La précondition a échoué",
+  "Eolent.RefusedByDatabase.Title": "La base de données existante a refusé l’enregistrement ; rien n’a été écrit",
   "Eolent.PayloadTooLarge.Title": "Le corps de la requête est trop volumineux",
   "Eolent.UnsupportedMediaType.Title": "Type de média non pris en charge",
   "Eolent.IdempotencyKeyReuse.Title": "La clé d’idempotence a été utilisée avec une requête différente",

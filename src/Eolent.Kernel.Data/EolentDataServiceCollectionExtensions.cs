@@ -2,13 +2,18 @@ using System;
 using System.Linq;
 using System.Threading.Tasks;
 using Eolent.Kernel.Audit;
+using Eolent.Kernel.Manifests;
+using Eolent.Kernel.Modules;
 using Eolent.Kernel.Outbox;
 using Eolent.Kernel.Persistence;
+using Eolent.Kernel.Tenants;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 
 namespace Eolent.Kernel.Data;
 
@@ -25,7 +30,11 @@ public static class EolentDataServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configure);
-        services.AddDbContext<TContext>(configure);
+        services.AddDbContext<TContext>((provider, options) =>
+        {
+            configure(provider, options);
+            QuietRefusals(provider, options);
+        });
         services.TryAddScoped<EolentDbContext>(static sp => sp.GetRequiredService<TContext>());
         services.TryAddScoped<IUnitOfWork, EfUnitOfWork<TContext>>();
         // The lines of a record that is removed for good go with it (spec/lines.md section 7).
@@ -44,9 +53,25 @@ public static class EolentDataServiceCollectionExtensions
         services.TryAddSingleton<IConflictRetry, ConflictRetryService>();
         // The database is one of the things GET /health/ready asks about.
         services.TryAddEnumerable(ServiceDescriptor.Scoped<Eolent.Kernel.Health.IReadinessCheck, DatabaseReadinessCheck<TContext>>());
+        // The tables of bound-tenant entities, which no migration covers, and the tenant they belong to (hub ADR 0017 and 0018).
+        services.TryAddSingleton<ImportedTablesState<TContext>>();
+        services.AddEolentBoundTenants();
         // Warns at start-up while a registered secret column holds values on a legacy purpose; without columns it does nothing.
         services.TryAddEnumerable(ServiceDescriptor.Singleton<Microsoft.Extensions.Hosting.IHostedService, LegacySecretCheck>());
         return services;
+    }
+
+    // The database's message of a refused write holds the values that were sent (spec/error-format.md section 4b), and EF Core logs it as an error on its own. Where there are imported tables these lines are
+    // kept for debugging only: a fault is still logged once, with its exception, by whoever handles it.
+    private static void QuietRefusals(IServiceProvider provider, DbContextOptionsBuilder options)
+    {
+        if (provider.GetService<IModuleCatalog>() is { } catalog && catalog.Manifests.Any(static m => m.Entities.Any(static e => e.Tenancy == Tenancy.BoundTenant)))
+        {
+            options.ConfigureWarnings(static warnings => warnings.Log(
+                (RelationalEventId.CommandError, LogLevel.Debug),
+                (CoreEventId.SaveChangesFailed, LogLevel.Debug),
+                (RelationalEventId.TransactionError, LogLevel.Debug)));
+        }
     }
 }
 
@@ -88,7 +113,8 @@ public static class EolentDatabase
     /// <summary>
     /// Applies pending migrations of <typeparamref name="TContext"/> in a new scope. Call it at startup, or run the same migrations from your deployment tool instead (the template host does it with <c>--migrate</c>).
     /// A database that has tables but no migration history was made from the model (<c>EnsureCreated</c>, which the template host does in Development while the application has no migration): it cannot be migrated, and this method says so and
-    /// changes nothing instead of failing half way with "relation already exists".
+    /// changes nothing instead of failing half way with "relation already exists". Where the model maps tables of another application (<c>eolent db import</c>; they are excluded from migrations), that
+    /// database has tables before the first migration: it is refused only when one of the application's own tables is there.
     /// </summary>
     public static async Task MigrateAsync<TContext>(IServiceProvider services, System.Threading.CancellationToken cancellationToken = default)
         where TContext : EolentDbContext
@@ -102,7 +128,8 @@ public static class EolentDatabase
             if (await context.Database.CanConnectAsync(cancellationToken).ConfigureAwait(false)
                 && !(await context.Database.GetAppliedMigrationsAsync(cancellationToken).ConfigureAwait(false)).Any()
                 && context.Database.GetService<IRelationalDatabaseCreator>() is { } creator
-                && await creator.HasTablesAsync(cancellationToken).ConfigureAwait(false))
+                && await creator.HasTablesAsync(cancellationToken).ConfigureAwait(false)
+                && await ImportedTables.HoldsOwnTablesAsync(context, cancellationToken).ConfigureAwait(false))
             {
                 throw new InvalidOperationException("The database has tables but no migration history: it was created from the model (EnsureCreated, which the template host does in Development until the application has its first migration), so it cannot be migrated. Drop the database and run the migrations on an empty one, or use another database.");
             }
