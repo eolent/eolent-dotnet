@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
+using System.Threading;
 using System.Threading.Tasks;
 using Eolent.Kernel.Load;
 using Eolent.Kernel.Numbering;
@@ -51,6 +53,84 @@ public abstract partial class LoadContract
     }
 
     [Fact]
+    public async Task Delete_gone_counts_an_absent_old_row_and_a_left_out_one_apart()
+    {
+        await using var host = await HostAsync();
+        var open = Projects.Replace("\"key\": [\"id\"],", "\"key\": [\"id\"], \"where\": [{ \"column\": \"state\", \"equals\": \"open\" }],", StringComparison.Ordinal);
+        var rows = new[] { Old(1, "one"), Old(2, "two"), Old(3, "three") };
+        foreach (var row in rows)
+        {
+            row["state"] = "open";
+        }
+
+        Write("projects", [.. rows]);
+        await RunAsync(host, mapping: open);
+        rows[1]["state"] = "closed";
+        Write("projects", [rows[0], rows[1]]);
+
+        var kept = await RunAsync(host, mapping: open);
+        Assert.Equal((1, 1), (kept.Entries[0].GoneAbsent, kept.Entries[0].GoneLeftOut));
+
+        LoadConfirmation? asked = null;
+        var deleted = await RunAsync(host, mapping: open, deleteGone: true, confirm: (counts, _) =>
+        {
+            asked = counts;
+            return Task.FromResult(true);
+        });
+
+        Assert.Equal(new LoadConfirmation(0, 2) { DeletedLeftOut = 1 }, asked);
+        Assert.Equal((2, 1, 1), (deleted.DeletedGone, deleted.Entries[0].GoneAbsent, deleted.Entries[0].GoneLeftOut));
+        Assert.Equal(["one"], await ProjectsAsync(host));
+    }
+
+    [Fact]
+    public async Task A_left_out_row_with_a_key_of_an_unsupported_type_stops_nothing()
+    {
+        await using var host = await HostAsync();
+        var open = Projects.Replace("\"key\": [\"id\"],", "\"key\": [\"id\"], \"where\": [{ \"column\": \"state\", \"equals\": \"open\" }],", StringComparison.Ordinal);
+        var rows = new[] { Old(1, "one"), Old(2, "two") };
+        rows[0]["state"] = "open";
+        rows[1]["state"] = "closed";
+        Write("projects", [.. rows]);
+        var source = new OddKeys(new FolderLoadSource(_folder));
+
+        var result = await RunAsync(host, mapping: open, source: source);
+        var again = await RunAsync(host, mapping: open, source: source, deleteGone: true, confirm: static (_, _) => Task.FromResult(true));
+
+        Assert.Equal((2, 1, 1), (result.Entries[0].Read, result.Entries[0].Created, result.Entries[0].LeftOut));
+        Assert.Equal((2, 1, 1), (again.Entries[0].Read, again.Entries[0].Unchanged, again.Entries[0].LeftOut));
+        Assert.Equal(["one"], await ProjectsAsync(host));
+    }
+
+    // Gives the rows whose state is "closed" a key of a type that cannot be one.
+    private sealed class OddKeys(ILoadSource inner) : ILoadSource
+    {
+        public async Task<ILoadSnapshot> OpenAsync(CancellationToken cancellationToken) => new Snapshot(await inner.OpenAsync(cancellationToken));
+
+        private sealed class Snapshot(ILoadSnapshot inner) : ILoadSnapshot
+        {
+            public DateTimeOffset ReadAt => inner.ReadAt;
+
+            public Task<bool> CanWriteAsync(IReadOnlyList<string> tables, CancellationToken cancellationToken) => inner.CanWriteAsync(tables, cancellationToken);
+
+            public ValueTask DisposeAsync() => inner.DisposeAsync();
+
+            public async IAsyncEnumerable<object?[]> ReadAsync(LoadRead read, [EnumeratorCancellation] CancellationToken cancellationToken)
+            {
+                await foreach (var row in inner.ReadAsync(read, cancellationToken))
+                {
+                    if (row.Contains("closed"))
+                    {
+                        row[0] = TimeSpan.FromDays(1);
+                    }
+
+                    yield return row;
+                }
+            }
+        }
+    }
+
+    [Fact]
     public async Task A_change_made_while_a_record_is_being_deleted_keeps_the_record()
     {
         await using var host = await HostAsync();
@@ -66,8 +146,17 @@ public abstract partial class LoadContract
                 .ExecuteUpdateAsync(set => set.SetProperty(p => p.Title, "person").SetProperty(p => p.Version, "theirs"));
         };
 
+        // The delete of the module itself succeeds: inside its transaction the row is gone. The version is compared after it, and the row is taken back.
+        var deleted = new List<bool>();
+        host.Switches.AfterDelete = async (services, id) =>
+        {
+            using var records = AmbientRecordScope.UseSystem();
+            deleted.Add(!await services.GetRequiredService<LoadContext>().Projects.AsNoTracking().AnyAsync(p => p.Id == id));
+        };
+
         var result = await DeleteGoneAsync(this, host, Projects);
 
+        Assert.Equal([true, true], deleted);
         Assert.Equal(1, result.DeletedGone);
         Assert.Equal(["projects:2 gone"], Listed(result));
         Assert.Equal(["person"], await ProjectsAsync(host));
@@ -108,6 +197,25 @@ public abstract partial class LoadContract
         Assert.Equal(1, result.Entries[0].Updated);
         Assert.Equal(["no-owner"], result.Marked.Select(static m => m.Code));
         Assert.Equal(["no-owner"], await ReadAsync(host, TenantA, static db => db.Set<LoadMarkRow>().Select(static m => m.Code).ToListAsync()));
+    }
+
+    [Fact]
+    public async Task A_number_with_too_many_places_in_a_part_of_a_part_rejects_the_row()
+    {
+        await using var host = await HostAsync();
+        Write("clients", Clients(1));
+        var bills = Bills(2);
+        bills[0]["client_id"] = 1;
+        bills[0]["rate"] = 1.25m;
+        bills[1]["client_id"] = 1;
+        bills[1]["rate"] = 1.255m;
+        Write("bills", bills);
+
+        var result = await RunAsync(host, mapping: Mapping.Replace("\"issuedOn\":", "\"discountRate\": { \"column\": \"rate\" }, \"issuedOn\":", StringComparison.Ordinal));
+
+        var rejected = Assert.Single(result.Rejected);
+        Assert.Equal(("oldshop:bills:2", "Eolent.Validation.Invalid", "terms/discount/rate"), (rejected.LegacyId, rejected.Code, rejected.Field));
+        Assert.Equal([1.25m], await ReadAsync(host, TenantA, static db => db.Invoices.Select(i => i.Terms.Discount.Rate).ToListAsync()));
     }
 
     [Fact]

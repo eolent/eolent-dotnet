@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Proves the Eolent.Architecture package from the outside (plan item P0): packs it, installs it into a made-up solution of an application with its own prefix (Acme),
 # and checks that (1) a layer project that names a banned namespace fails to build, (2) a clean one builds, and (3) the rules library finds a layer that references a layer it may not.
-# Usage: build/check-architecture-package.sh   (run from the repository root, after a restore and a build)
+# Usage: build/check-architecture-package.sh   (run from the repository root; it builds Release first)
 set -euo pipefail
+"$(dirname "$0")/build-release.sh"
 
 root="$(pwd)"
 work="$(mktemp -d)"
