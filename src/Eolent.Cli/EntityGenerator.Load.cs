@@ -4,10 +4,11 @@ using System.Text;
 
 namespace Eolent.Cli;
 
-// The loading operation of a generated entity (spec/load.md section 5): its legacyId, the request of a load, the business rules and the two methods of the service. A mirror has none: a sync writes it.
+// The loading operation of a generated entity (spec/load.md section 5): its legacyId, the request of a load, the business rules and the two methods of the service. A mirror has none: a sync writes it. A numbered entity has none (hub ADR 0056):
+// its series would number a loaded record anew, and a load keeps old numbers.
 internal static partial class EntityGenerator
 {
-    private static bool Loads(EntityDefinition entity) => !entity.Mirror;
+    private static bool Loads(EntityDefinition entity) => !entity.Mirror && entity.NumberField is null;
 
     private const string LegacyIdProperty = "\n    /// <summary>The identifier of the record in the system it was loaded from (ADR 0009, rule 5), or null for a record made here. It is internal to the module: no response holds it.</summary>\n    [AuditIgnore]\n    public string? LegacyId { get; set; }\n";
 
