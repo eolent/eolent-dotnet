@@ -184,7 +184,7 @@ namespace Eolent.Samples.Minimal
                 document.Property(static d => d.Title).HasMaxLength(200).IsRequired();
                 document.Property(static d => d.Note).HasMaxLength(2000);
                 document.Property(static d => d.AccountNumber).HasMaxLength(40);
-                document.Property(static d => d.Total).HasPrecision(19, 4);
+                document.Property(static d => d.Total).HasPrecision(28, 4);
                 document.HasIndex(static d => new { d.TenantId, d.CreatedAt });
             });
 
@@ -530,6 +530,20 @@ namespace Eolent.Samples.Minimal
             return Results.Created($"{kind.Path}/{record.Id}", Show(record, lines));
         }
 
+        // A name is matched as the reader of the body matches it, whatever its letter case: a value that is read is never dropped.
+        private static JsonElement? Named(JsonElement body, string name)
+        {
+            foreach (var property in body.EnumerateObject())
+            {
+                if (string.Equals(property.Name, name, StringComparison.OrdinalIgnoreCase))
+                {
+                    return property.Value;
+                }
+            }
+
+            return null;
+        }
+
         private static async Task<IResult> UpdateAsync<TRecord, TLine>(DocumentKind<TRecord, TLine> kind, HttpContext context, SampleContext db, IUnitOfWork unit, IIdGenerator ids, TimeProvider time, LineLimit limit)
             where TRecord : SalesDocument, new()
             where TLine : SalesLine, new()
@@ -540,10 +554,10 @@ namespace Eolent.Samples.Minimal
             var errors = new List<ValidationItem>();
             var patch = context.Request.ReadRecord<DocumentInput>(body, errors);
             var input = new DocumentInput(
-                body.TryGetProperty("title", out _) ? patch.Title : record.Title,
-                body.TryGetProperty("note", out _) ? patch.Note : record.Note,
-                body.TryGetProperty("accountNumber", out _) ? patch.AccountNumber : record.AccountNumber,
-                body.TryGetProperty("widgetId", out _) ? patch.WidgetId : record.WidgetId);
+                Named(body, "title") is null ? record.Title : patch.Title,
+                Named(body, "note") is null ? record.Note : patch.Note,
+                Named(body, "accountNumber") is null ? record.AccountNumber : patch.AccountNumber,
+                Named(body, "widgetId") is null ? record.WidgetId : patch.WidgetId);
             var sent = context.Request.ReadLines<LineInput>(body, limit, nullIsNone: false, errors);
             var existing = await LinesAsync(db, kind, record.Id, context.RequestAborted).ConfigureAwait(false);
             var set = Check(input, sent, existing, errors);
@@ -662,7 +676,7 @@ namespace Eolent.Samples.Minimal
                 throw new EolentValidationException(errors);
             }
 
-            if (body.TryGetProperty("id", out var named) && named.ValueKind != JsonValueKind.Null)
+            if (Named(body, "id") is { ValueKind: not JsonValueKind.Null } named)
             {
                 var id = named.ValueKind == JsonValueKind.String && Guid.TryParse(named.GetString(), out var key) ? key : (Guid?)null;
                 if (id is null || !await db.Set<TRecord>().AsNoTracking().AnyAsync(r => r.Id == id, context.RequestAborted).ConfigureAwait(false))
