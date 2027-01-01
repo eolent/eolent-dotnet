@@ -106,6 +106,26 @@ internal static class ImportModel
 {
     private static readonly string[] Reserved = ["Key", "Id", "Version", "CreatedAt", "UpdatedAt", "Equals", "GetHashCode", "ToString", "GetType", "Read"];
 
+    // Without an entity there is nothing to write; a table belongs to one module, so say which tables another one holds.
+    private static string NothingToGenerate(ImportReport report)
+    {
+        List<string> Of(string start, Func<string, string, string> say) => report.Tables
+            .Where(t => t.Decision == "skip" && t.Reason?.StartsWith(start, StringComparison.Ordinal) == true)
+            .GroupBy(t => t.Reason![start.Length..].Split(',')[0], StringComparer.Ordinal)
+            .Select(g => say(g.Key, string.Join(", ", g.Select(static t => t.Table))))
+            .ToList();
+        var held = Of("imported by the module ", static (module, tables) => $"the module {module} already holds {tables}");
+        // A table that another module only lists is in no entity there: importing into that module alone would change nothing.
+        var listed = Of("listed by the module ", static (module, tables) => $"the module {module} lists {tables} and holds them in no entity: give them an entity in the report of {module}, or set their decision to skip there");
+        var why = new List<string> { "no entity has all its tables imported" };
+        if (held.Count > 0)
+        {
+            why[0] += $": {string.Join("; ", held)}. A table belongs to one module: choose other tables here (--tables), or import into that module (--module)";
+        }
+
+        return string.Join(". ", why.Concat(listed));
+    }
+
     /// <summary>What keeps a module from being generated, in the order of the report; empty when the report is answered.</summary>
     public static IReadOnlyList<string> Open(ImportReport report)
     {
@@ -114,7 +134,7 @@ internal static class ImportModel
         var entities = report.Usable().ToList();
         if (entities.Count == 0)
         {
-            open.Add("no entity has all its tables imported");
+            open.Add(NothingToGenerate(report));
         }
 
         foreach (var entity in entities.Where(static e => e.Writing.Enabled))
@@ -362,23 +382,24 @@ internal static class ImportModel
                 : new GenListed(listed.Wire, listed.Name, listed, references.FirstOrDefault(r => r.Property == listed));
         }
 
+        // A column that is named and not shown (left out, a fixed value, a time that was not confirmed) is passed over.
+        var known = entity.AllTables().SelectMany(t => report.Table(t)!.Columns).Select(static c => c.Property).OfType<string>().Append("createdAt").ToHashSet(StringComparer.Ordinal);
+        bool Shown(string name) => name is "createdAt" or "updatedAt" || !known.Contains(name) || properties.Exists(p => p.Column.Source.Property == name);
         var always = properties.Where(static p => p.Column.Number).Select(static p => p.Column.Source.Property!).ToList();
-        var sorts = (entity.SortBy ?? []).Concat(always).Distinct(StringComparer.Ordinal).Select(n => Listed(n, "sortBy")).ToList();
+        var sorts = (entity.SortBy ?? []).Where(Shown).Concat(always).Distinct(StringComparer.Ordinal).Select(n => Listed(n, "sortBy")).ToList();
         if (sorts.Find(static s => s.Reference is not null || s.Property.Nullable || s.Property.Part.Optional || s.Property.Column.Source.Codes is not null
             || s.Property.Type is not ("string" or "int" or "long" or "decimal" or "DateOnly" or "DateTimeOffset")) is { } unsortable)
         {
             throw new ImportException($"{entity.Name}: sortBy names {unsortable.Wire}, which cannot be sorted by: a list is sorted by a text, a number, a date or a time that every record has, not by a code or a reference");
         }
 
-        var filters = (entity.FilterBy ?? []).Concat(always).Distinct(StringComparer.Ordinal).Select(n => Listed(n, "filterBy")).ToList();
+        var filters = (entity.FilterBy ?? []).Where(Shown).Concat(always).Distinct(StringComparer.Ordinal).Select(n => Listed(n, "filterBy")).ToList();
         if (filters.Find(static f => f.Name is "SearchText" or "SortBy" or "Ascending" or "Id"
             || (f.Reference is null && f.Property.Column.Source.Codes is not null && f.Property.Column.Clr is not ("string" or "int" or "long" or "short" or "byte"))) is { } unfiltered)
         {
             throw new ImportException($"{entity.Name}: filterBy names {unfiltered.Wire}, which cannot be filtered by: take it out, or give the column another property name");
         }
 
-        // A column that is named and not shown (left out, a fixed value, a time that was not confirmed) is passed over.
-        var known = entity.AllTables().SelectMany(t => report.Table(t)!.Columns).Select(static c => c.Property).OfType<string>().Append("createdAt").ToHashSet(StringComparer.Ordinal);
         if (entity.Columns?.FirstOrDefault(n => !known.Contains(n) && !properties.Exists(p => p.Column.Source.Property == n)) is { } unknown)
         {
             throw new ImportException($"{entity.Name}: columns names {unknown}, which is not a property of it: correct the report");
