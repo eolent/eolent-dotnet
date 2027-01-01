@@ -112,6 +112,7 @@ public sealed class ListOrder<T>
             return value switch
             {
                 DateTimeOffset at => at.ToString("O", CultureInfo.InvariantCulture),
+                DateTime local => local.ToString("O", CultureInfo.InvariantCulture),
                 DateOnly day => day.ToString("O", CultureInfo.InvariantCulture),
                 IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture),
                 _ => value.ToString() ?? string.Empty,

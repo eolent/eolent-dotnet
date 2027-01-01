@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel.DataAnnotations;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -63,9 +64,20 @@ public static class OpenApiDocument
             }
 
             OmitOptionalFromRequired(context, schema);
+            DescribePattern(context, schema);
             return type == typeof(Eolent.Kernel.Monetary.Currency) ? new JsonObject { ["type"] = "string", ["pattern"] = "^[A-Z]{3}$", ["description"] = "An ISO 4217 currency code." } : schema;
         },
     };
+
+    // The pattern that a property of a record declares with [RegularExpression], such as the digits of a 64-bit number that is a string (spec/api-conventions.md section 4).
+    private static void DescribePattern(JsonSchemaExporterContext context, JsonNode schema)
+    {
+        if (schema is JsonObject node
+            && context.PropertyInfo?.AttributeProvider?.GetCustomAttributes(typeof(RegularExpressionAttribute), true) is [RegularExpressionAttribute declared, ..])
+        {
+            node["pattern"] = declared.Pattern;
+        }
+    }
 
     // A property that is left out of the answer when it is null (JsonIgnore WhenWritingNull or WhenWritingDefault) is not always written, so the description does not list it as required
     // (spec/api-conventions.md section 4); its type keeps null, because the same property may be written as null by another implementation.
@@ -178,7 +190,8 @@ public static class OpenApiDocument
     // The schema of a body type. The type itself is never null (a body that is JSON null is not one), so the root is not made nullable; properties follow the nullable annotations of the type.
     internal static JsonNode SchemaOf(Type type)
     {
-        var schema = JsonSchemaExporter.GetJsonSchemaAsNode(SchemaOptions, type, ExporterOptions);
+        var exported = JsonSchemaExporter.GetJsonSchemaAsNode(SchemaOptions, type, ExporterOptions);
+        var schema = Inline(exported, exported, [string.Empty])!;
         if (schema is JsonObject { } root && root["type"] is JsonArray { Count: > 0 } kinds)
         {
             var remaining = kinds.Select(static k => k?.GetValue<string>()).Where(static k => k != "null").ToList();
@@ -186,6 +199,44 @@ public static class OpenApiDocument
         }
 
         return schema;
+    }
+
+    // The exporter writes a type that occurs twice as a reference to its first place, relative to this schema. In the document such a reference would point at the document's root, so the referred schema is
+    // written out in its place. A type that contains itself keeps the reference: it has no finite form here.
+    private static JsonNode? Inline(JsonNode? node, JsonNode root, HashSet<string> open)
+    {
+        switch (node)
+        {
+            case JsonObject value when value["$ref"] is JsonValue reference && reference.GetValue<string>() is ['#', .. var pointer] && !open.Contains(pointer) && Find(root, pointer) is { } target:
+                open.Add(pointer);
+                var written = Inline(target, root, open);
+                open.Remove(pointer);
+                return written;
+            case JsonObject value:
+                return new JsonObject(value.Select(p => KeyValuePair.Create(p.Key, Inline(p.Value, root, open))));
+            case JsonArray values:
+                return new JsonArray([.. values.Select(v => Inline(v, root, open))]);
+            default:
+                return node?.DeepClone();
+        }
+    }
+
+    // What a JSON Pointer (RFC 6901) names in the schema.
+    private static JsonNode? Find(JsonNode root, string pointer)
+    {
+        JsonNode? node = root;
+        foreach (var part in pointer.Split('/', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var name = part.Replace("~1", "/", StringComparison.Ordinal).Replace("~0", "~", StringComparison.Ordinal);
+            node = node switch
+            {
+                JsonObject value => value[name],
+                JsonArray values when int.TryParse(name, System.Globalization.CultureInfo.InvariantCulture, out var index) && index < values.Count => values[index],
+                _ => null,
+            };
+        }
+
+        return node;
     }
 
     /// <summary>The content of a request body by content type: the schema of the type for each. A body of <c>application/merge-patch+json</c> (RFC 7396), and every body of a PATCH operation, has no required property, whatever the C# type of the body says: a PATCH reads any content type it accepts as a merge patch, so a partial body is valid in each. Another content type of another method keeps the required properties.</summary>

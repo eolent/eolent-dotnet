@@ -142,6 +142,12 @@ internal static class HostWiring
     public static string AddAccessEndpointToTest(string code, string module, string key)
     {
         ArgumentNullException.ThrowIfNull(code);
+        // A second run of a command that asks for this changes nothing.
+        if (code.Contains($".MapEolentAccess(\"{key}\");", StringComparison.Ordinal))
+        {
+            return code;
+        }
+
         var lines = code.Split('\n').ToList();
         var newline = code.Contains("\r\n", StringComparison.Ordinal) ? "\r" : string.Empty;
         for (var at = lines.Count - 1; at >= 0; at--)

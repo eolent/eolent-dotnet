@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 
 namespace Eolent.Cli.Db;
@@ -72,6 +73,9 @@ internal sealed class DbTable
     public List<DbForeignKey> ForeignKeys { get; } = [];
 
     public List<DbUnique> Uniques { get; } = [];
+
+    /// <summary>The columns that lead an index of the whole table (the primary key's among them): a list can be sorted and filtered by them without a scan.</summary>
+    public HashSet<string> LeadingColumns { get; } = new(StringComparer.Ordinal);
 
     public List<DbCheck> Checks { get; } = [];
 

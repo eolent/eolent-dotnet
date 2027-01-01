@@ -3,8 +3,9 @@
 # eolent-module --external true, and the whole solution restores from the feed, builds with warnings as errors, passes its tests (the module's and the architecture tests) and its host
 # starts far enough to check the manifest operations against the endpoints. Then every combination of --tenancy single|multi and --auth oidc|own is generated, built and started far enough to describe its API,
 # and the former name eolent-saas is checked to give the multi application.
-# Usage: build/check-templates-external.sh   (run from the repository root, after a restore and a build)
+# Usage: build/check-templates-external.sh   (run from the repository root; it builds Release first)
 set -euo pipefail
+"$(dirname "$0")/build-release.sh"
 
 root="$(pwd)"
 work="$(mktemp -d)"

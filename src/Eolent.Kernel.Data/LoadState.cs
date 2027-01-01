@@ -36,7 +36,7 @@ public sealed class LoadStateRow : ITenantScoped
 }
 
 /// <summary>
-/// One line of what the last run said about an old row: a rejection, a conflict or another thing it lists. It holds the legacy identifier, which can be personal data, like the load map; an erasure removes it.
+/// One line of what the last run said about an old row: a rejection, a conflict or another thing it lists. The next run of the source replaces these lines. It holds the legacy identifier, which can be personal data; an erasure removes the lines of the record it erases. A row that has no record, such as a rejected one, is not reached by any erasure: its line stays until the next run, also after close, because check reads it.
 /// </summary>
 public sealed class LoadLineRow : ITenantScoped
 {
