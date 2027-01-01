@@ -132,7 +132,7 @@ public sealed partial class CliApp
     private static void KafkaImage(Session session, string root)
     {
         var dockerfile = Path.Combine(root, "Dockerfile");
-        if (!File.Exists(dockerfile) || !File.ReadAllText(dockerfile).Contains(HostWiring.AlpinePackages, StringComparison.Ordinal))
+        if (!File.Exists(dockerfile) || !File.ReadLines(dockerfile).Any(static l => l.TrimStart().StartsWith(HostWiring.AlpinePackages, StringComparison.Ordinal)))
         {
             session.Skip("edit", dockerfile, "no Dockerfile of the template: an Alpine image of the host needs the package libsasl (apk add --no-cache libsasl) for the Kafka client");
             return;
