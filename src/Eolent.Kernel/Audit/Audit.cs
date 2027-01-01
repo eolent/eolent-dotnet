@@ -386,6 +386,16 @@ public sealed class AuditEntryFactory
         return _events.Create(tenantId is null ? HostEntryEvent : EntryEvent, JsonSerializer.SerializeToElement(entry), subject: null, id);
     }
 
+    // The entry of a numbered record is made before its number is taken: the data layer says its changes again once the record has it. All else of the entry stays as it was made.
+    internal EventEnvelope WithChanges(EventEnvelope envelope, IReadOnlyList<AuditChange> changes)
+    {
+        var entry = JsonObject.Create(envelope.Data)!;
+        entry.Remove("changes");
+        entry.Remove("changesTruncated");
+        AddChanges(entry, changes);
+        return envelope with { Data = JsonSerializer.SerializeToElement(entry) };
+    }
+
     /// <summary>
     /// The audit event of a denied attempt (spec/audit.md section 1): <paramref name="caller"/> lacked the permission of the operation or its feature was off. It has <c>outcome</c> <c>denied</c>,
     /// the <paramref name="kind"/> of the attempted operation, the resolved tenant (null for an operation that has none), and a resource that names the entity but never an id: whether an id is visible

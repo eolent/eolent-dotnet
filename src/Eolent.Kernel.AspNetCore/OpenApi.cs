@@ -371,6 +371,11 @@ public static class OpenApiDocument
             parameters.Add(new JsonObject { ["name"] = "If-Match", ["in"] = "header", ["required"] = true, ["description"] = "The version of the resource this change is based on, as a strong entity tag: the ETag of the resource.", ["schema"] = new JsonObject { ["type"] = "string" } });
         }
 
+        if (metadata.GetMetadata<EolentContentLanguageAttribute>() is not null)
+        {
+            parameters.Add(Query(ContentLanguageQuery.Parameter, new JsonObject { ["type"] = "string" }));
+        }
+
         if (parameters.Count > 0)
         {
             description["parameters"] = parameters;
