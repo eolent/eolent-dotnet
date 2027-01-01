@@ -33,7 +33,7 @@ public sealed class LoadMapRow : ITenantScoped
     /// <summary>The full escaped key, when <see cref="LegacyId"/> holds its hash because it would be too long; otherwise null.</summary>
     public string? FullKey { get; set; }
 
-    /// <summary>The id of the new record.</summary>
+    /// <summary>The id of the new record; in a row of an old file (state <c>file</c>), of the record the file is on.</summary>
     public Guid NewId { get; set; }
 
     /// <summary>The hash of the mapped values.</summary>
@@ -92,6 +92,9 @@ public sealed class LoadTombstoneRow : ITenantScoped
 
     /// <summary>The SHA-256 of the legacy identifier, as in the load map. The identifier itself is not kept.</summary>
     public string LegacyKey { get; set; } = string.Empty;
+
+    /// <summary>The record the erasure left behind, so that an issued document of an erased party can still be loaded (spec/load.md section 9.3).</summary>
+    public Guid? RecordId { get; set; }
 }
 
 internal sealed class LoadErasure(EolentDbContext context) : ILoadErasure
@@ -100,15 +103,26 @@ internal sealed class LoadErasure(EolentDbContext context) : ILoadErasure
     {
         var rows = await context.Set<LoadMapRow>().Where(r => r.Entity == entity && r.NewId == recordId).ToListAsync(cancellationToken).ConfigureAwait(false);
         var keys = rows.Select(static r => r.LegacyKey).ToList();
+        context.RemoveRange(await context.Set<LoadMapRow>().Where(r => r.Entity == "file:" + entity && r.NewId == recordId).ToListAsync(cancellationToken).ConfigureAwait(false));
         var known = await context.Set<LoadTombstoneRow>().Where(t => t.Entity == entity && keys.Contains(t.LegacyKey)).Select(static t => t.LegacyKey).ToListAsync(cancellationToken).ConfigureAwait(false);
-        context.AddRange(keys.Except(known, StringComparer.Ordinal).Select(key => new LoadTombstoneRow { Entity = entity, LegacyKey = key }));
+        context.AddRange(keys.Except(known, StringComparer.Ordinal).Select(key => new LoadTombstoneRow { Entity = entity, LegacyKey = key, RecordId = recordId }));
         context.RemoveRange(rows);
+        // A passed check no longer holds: the new side has a record less than it saw, and close reads its verdict.
+        if (rows.Count > 0)
+        {
+            foreach (var state in await context.Set<LoadStateRow>().Where(static s => s.Passed).ToListAsync(cancellationToken).ConfigureAwait(false))
+            {
+                state.Passed = false;
+            }
+        }
+
+        context.RemoveRange(await context.Set<LoadLineRow>().Where(l => l.Entity == entity && keys.Contains(l.LegacyKey)).ToListAsync(cancellationToken).ConfigureAwait(false));
         context.RemoveRange(await context.Set<LoadMarkRow>().Where(m => m.Entity == entity && m.RecordId == recordId).ToListAsync(cancellationToken).ConfigureAwait(false));
     }
 }
 
-// The marks of a record that is purged go with it (spec/load.md section 5.2).
-internal sealed class LoadMarkPurge(EolentDbContext context) : IDeletionHandler
+// The marks of a record that is purged go with it (spec/load.md section 5.2), and so do the load map's rows of its old files, whose NewId is the record; the files themselves are removed by the files module.
+internal sealed class LoadRecordPurge(EolentDbContext context) : IDeletionHandler
 {
     public async Task DeletingAsync(IReadOnlyList<object> deleted, CancellationToken cancellationToken)
     {
@@ -125,11 +139,12 @@ internal sealed class LoadMarkPurge(EolentDbContext context) : IDeletionHandler
         if (ids.Count > 0)
         {
             context.RemoveRange(await context.Set<LoadMarkRow>().Where(m => ids.Contains(m.RecordId)).ToListAsync(cancellationToken).ConfigureAwait(false));
+            context.RemoveRange(await context.Set<LoadMapRow>().Where(r => ids.Contains(r.NewId) && r.State == "file").ToListAsync(cancellationToken).ConfigureAwait(false));
         }
     }
 }
 
-/// <summary>The tables of the load: <c>eolent_load_map</c>, <c>eolent_load_key</c>, <c>eolent_load_mark</c> and <c>eolent_load_tombstone</c>.</summary>
+/// <summary>The tables of the load: <c>eolent_load_map</c>, <c>eolent_load_key</c>, <c>eolent_load_mark</c>, <c>eolent_load_tombstone</c>, <c>eolent_load_state</c> and <c>eolent_load_line</c>.</summary>
 public sealed class LoadMapModel : IModuleModel
 {
     /// <inheritdoc />
@@ -165,6 +180,7 @@ public sealed class LoadMapModel : IModuleModel
             entity.Property(static r => r.Entity).HasMaxLength(200);
             entity.Property(static r => r.LegacyKey).HasMaxLength(64);
         });
+        LoadStateModel.Configure(modelBuilder);
         modelBuilder.Entity<LoadKeyRow>(entity =>
         {
             entity.ToTable("eolent_load_key");
@@ -186,7 +202,7 @@ public static class LoadMapServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(services);
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IModuleModel, LoadMapModel>());
         services.TryAddScoped<ILoadErasure>(static provider => new LoadErasure(provider.GetRequiredService<EolentDbContext>()));
-        services.TryAddEnumerable(ServiceDescriptor.Scoped<IDeletionHandler, LoadMarkPurge>(static provider => new LoadMarkPurge(provider.GetRequiredService<EolentDbContext>())));
+        services.TryAddEnumerable(ServiceDescriptor.Scoped<IDeletionHandler, LoadRecordPurge>(static provider => new LoadRecordPurge(provider.GetRequiredService<EolentDbContext>())));
         return services;
     }
 }

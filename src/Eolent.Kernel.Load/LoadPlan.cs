@@ -20,6 +20,10 @@ internal sealed class LoadPlan
 
     public IReadOnlyList<PlanSeries> Series { get; init; } = [];
 
+    public IReadOnlyList<PlanHistory> History { get; init; } = [];
+
+    public IReadOnlyList<PlanFiles> Files { get; init; } = [];
+
     public static bool IsSecretName(string name)
     {
         var plain = name.Replace("_", string.Empty, StringComparison.Ordinal).Replace("-", string.Empty, StringComparison.Ordinal);
@@ -30,14 +34,6 @@ internal sealed class LoadPlan
         LoadMapping mapping, IReadOnlyList<LoadWriter> writers, IReadOnlyList<LoadTransform> transforms, IModuleCatalog catalog, IReadOnlyModel? model = null, IReadOnlyList<LoadSeriesKey>? seriesKeys = null)
     {
         var problems = new List<string>();
-        foreach (var (part, value) in new[] { ("files", mapping.Files), ("history", mapping.History), ("merge", mapping.Merge), ("checks", mapping.Checks) })
-        {
-            if (value is not null)
-            {
-                problems.Add($"\"{part}\" is not built in this version of the load library");
-            }
-        }
-
         if (!TimeZoneInfo.TryFindSystemTimeZoneById(mapping.TimeZone, out var zone))
         {
             problems.Add($"the time zone \"{mapping.TimeZone}\" is not known");
@@ -93,7 +89,60 @@ internal sealed class LoadPlan
             }
         }
 
+        foreach (var check in mapping.Checks)
+        {
+            var where = $"check \"{check.Id}\"";
+            var matched = entries.Where(e => e.Entity == check.Target.Entity && e.Mapping.From == check.Table).ToList();
+            if (matched.Count == 0)
+            {
+                problems.Add($"{where}: no entry writes {check.Target.Entity} from {check.Table}");
+                continue;
+            }
+
+            foreach (var property in new[] { check.Target.Field, check.Target.By }.OfType<string>())
+            {
+                if (matched[0].Writer.RecordType.GetProperty(PlanSeries.PropertyName(property)) is null)
+                {
+                    problems.Add($"{where}: {matched[0].Writer.RecordType.Name} has no property for \"{property}\"");
+                }
+            }
+
+            if ((check.By is null) != (check.Target.By is null))
+            {
+                problems.Add($"{where}: the groups are named on both sides, with \"by\" and \"target.by\", or on neither");
+            }
+
+            if (mapping.Checks.Count(c => c.Id == check.Id) > 1)
+            {
+                problems.Add($"{where}: two checks have this name");
+            }
+        }
+
+        foreach (var merge in mapping.Merge)
+        {
+            var where = $"merge of {merge.Entity}";
+            var matched = entries.Where(e => e.Entity == merge.Entity).ToList();
+            if (matched.Count == 0)
+            {
+                problems.Add($"{where}: no entry writes it");
+            }
+            else
+            {
+                foreach (var by in merge.By.Where(b => !matched.Any(e => e.Fields.Any(f => f.Name == b.Field))))
+                {
+                    problems.Add($"{where}: no entry maps \"{by.Field}\"");
+                }
+            }
+
+            if (mapping.Merge.Count(m => m.Entity == merge.Entity) > 1)
+            {
+                problems.Add($"{where}: it has two rules");
+            }
+        }
+
         var series = PlanSeries.Read(mapping, entries, seriesKeys ?? [], problems);
+        var files = PlanFiles.Build(mapping, mapping.Files, entries, problems);
+        var history = PlanHistory.Build(mapping, mapping.History, entries, [.. entries.Select(e => catalog.Find(e.Writer.Module)).Distinct()], problems);
 
         var ordered = new List<PlanEntry>();
         if (problems.Count == 0)
@@ -114,7 +163,7 @@ internal sealed class LoadPlan
             }
         }
 
-        return problems.Count > 0 ? throw new LoadRefusedException(problems) : new LoadPlan { Entries = ordered, TimeZone = zone!, Series = series };
+        return problems.Count > 0 ? throw new LoadRefusedException(problems) : new LoadPlan { Entries = ordered, TimeZone = zone!, Series = series, History = history, Files = files };
     }
 }
 

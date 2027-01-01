@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
@@ -40,6 +41,63 @@ public sealed class PostgreSqlLoadTests(PostgreSqlFixture fixture) : LoadContrac
     protected override string NewDatabase() => fixture.EmptyConnectionString(Guid.NewGuid().ToString("N"));
 
     protected override void UseProvider(DbContextOptionsBuilder builder, string connectionString) => builder.UseEolentPostgreSql(connectionString);
+
+    // A batch is first written without a savepoint per row. What PostgreSQL checks only at the commit fails that commit, and the pass that follows must still find the row: a unique rule, a reference and a
+    // trigger of the owner's database, each deferred.
+    [Fact]
+    public async Task A_rule_that_is_checked_only_at_the_commit_rejects_its_row_alone()
+    {
+        await using var host = await HostAsync();
+        await ReadAsync(host, TenantA, static db => db.Database.ExecuteSqlRawAsync("""
+            ALTER TABLE "Customers" ADD CONSTRAINT customer_name_once UNIQUE ("Name") DEFERRABLE INITIALLY DEFERRED;
+            CREATE TABLE allowed_codes (code text PRIMARY KEY);
+            INSERT INTO allowed_codes SELECT 'C00' || i FROM generate_series(1, 8) i WHERE i <> 4;
+            ALTER TABLE "Customers" ADD CONSTRAINT customer_code_allowed FOREIGN KEY ("Code") REFERENCES allowed_codes (code) DEFERRABLE INITIALLY DEFERRED;
+            CREATE FUNCTION refuse_customer() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW."Code" = 'C006' THEN RAISE EXCEPTION 'refused'; END IF; RETURN NULL; END $$;
+            CREATE CONSTRAINT TRIGGER customer_checked AFTER INSERT ON "Customers" DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION refuse_customer();
+            """));
+        var clients = Clients(8);
+        clients[1]["last"] = clients[0]["last"];
+        Write("clients", clients);
+        Write("bills", []);
+
+        var result = await RunAsync(host);
+
+        Assert.Equal(
+            [
+                "oldshop:clients:2 Eolent.Validation.Duplicate",
+                "oldshop:clients:4 Eolent.Validation.Invalid",
+                "oldshop:clients:6 Eolent.Validation.Invalid",
+            ],
+            result.Rejected.Select(static r => $"{r.LegacyId} {r.Code}").Order(StringComparer.Ordinal));
+        var rows = await RowsAsync(host);
+        Assert.Equal((5, 5), (rows["Customers"], rows["eolent_load_map"]));
+    }
+
+    // Nothing unless build/measure-load.sh asks: time and memory of the commands over a large old database.
+    [Fact]
+    public async Task A_large_load_is_measured_when_asked_for()
+    {
+        if (!int.TryParse(Environment.GetEnvironmentVariable("EOLENT_MEASURE_ROWS"), out var invoices))
+        {
+            return;
+        }
+
+        var output = Environment.GetEnvironmentVariable("EOLENT_MEASURE_OUTPUT")!;
+        var customers = Math.Max(1, invoices / 10);
+        var old = NewDatabase();
+        await ExecuteAsync(old, string.Create(CultureInfo.InvariantCulture, $"""
+            CREATE TABLE staff (id int PRIMARY KEY, email text);
+            CREATE TABLE clients (id int PRIMARY KEY, code text, first text, last text, seller int);
+            CREATE TABLE bills (id int PRIMARY KEY, client_id int, no text, total numeric(12,2), issued date, paid timestamp, seller int);
+            INSERT INTO staff SELECT i, 'user' || i || '@example.com' FROM generate_series(1, {MeasuredUsers}) i;
+            INSERT INTO clients SELECT i, 'C' || lpad(i::text, 8, '0'), 'Jana', 'Novakova-' || CASE WHEN i % 1000 = 0 THEN i - 1 ELSE i END, 1 + i % {MeasuredUsers} FROM generate_series(1, {customers}) i;
+            INSERT INTO bills SELECT i, 1 + i % {customers}, 'INV-' || i, (i % 9000) + 0.50, DATE '2020-01-01' + i % 1800, CASE WHEN i % 5 <> 0 THEN DATE '2020-01-15' + i % 1800 + TIME '10:00' END, 1 + i % {MeasuredUsers} FROM generate_series(1, {invoices}) i;
+            ANALYZE;
+            """));
+        System.IO.File.AppendAllText(output, string.Create(CultureInfo.InvariantCulture, $"{customers} customers, {invoices} invoices\n"));
+        await MeasureAsync(new PostgreSqlLoadSource(old), line => System.IO.File.AppendAllText(output, line + "\n"));
+    }
 
     private async Task<string> OldDatabaseAsync()
     {

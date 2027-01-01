@@ -51,6 +51,17 @@ public sealed class LoadScopeTests
     }
 
     [Fact]
+    public void The_entry_of_a_load_is_refused_inside_the_scope()
+    {
+        // The refusal comes before the trail touches anything it was made with.
+        var trail = (Eolent.Kernel.Audit.AuditTrail)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(Eolent.Kernel.Audit.AuditTrail));
+        using (LoadScope.Enter())
+        {
+            Assert.Throws<InvalidOperationException>((Action)(() => trail.RecordLoad("sales", "Customer", 1)));
+        }
+    }
+
+    [Fact]
     public void The_first_id_is_the_records_own_and_the_further_ones_are_counted_from_1()
     {
         using var scope = LoadScope.Enter();

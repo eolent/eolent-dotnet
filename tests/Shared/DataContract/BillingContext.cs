@@ -12,6 +12,8 @@ public sealed class BillingContext(DbContextOptions<BillingContext> options, ITe
 {
     public DbSet<Invoice> Invoices => Set<Invoice>();
 
+    public DbSet<Listed> Listed => Set<Listed>();
+
     public DbSet<Account> Accounts => Set<Account>();
 
     public DbSet<Currency> Currencies => Set<Currency>();

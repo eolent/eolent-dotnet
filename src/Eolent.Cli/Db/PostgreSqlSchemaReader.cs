@@ -170,7 +170,7 @@ internal sealed class PostgreSqlSchemaReader(DbConnection connection, string sch
               ARRAY(SELECT a.attname::text FROM unnest(k.conkey) WITH ORDINALITY AS u(n, o) JOIN pg_catalog.pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = u.n ORDER BY u.o),
               fn.nspname, f.relname,
               ARRAY(SELECT a.attname::text FROM unnest(k.confkey) WITH ORDINALITY AS u(n, o) JOIN pg_catalog.pg_attribute a ON a.attrelid = k.confrelid AND a.attnum = u.n ORDER BY u.o),
-              pg_catalog.pg_get_constraintdef(k.oid)
+              pg_catalog.pg_get_constraintdef(k.oid), k.convalidated
             FROM pg_catalog.pg_constraint k
             JOIN pg_catalog.pg_class c ON c.oid = k.conrelid
             LEFT JOIN pg_catalog.pg_class f ON f.oid = k.confrelid
@@ -178,7 +178,7 @@ internal sealed class PostgreSqlSchemaReader(DbConnection connection, string sch
             """;
         foreach (var row in await QueryAsync(
             Sql + " " + InSchema + " AND k.contype IN ('p', 'f', 'c') ORDER BY c.relname, k.conname",
-            r => (Table: r.GetString(0), Name: r.GetString(1), Type: r.GetString(2), Columns: r.GetFieldValue<string[]>(3), Schema: Text(r, 4), Target: Text(r, 5), Referenced: r.GetFieldValue<string[]>(6), Definition: r.GetString(7)),
+            r => (Table: r.GetString(0), Name: r.GetString(1), Type: r.GetString(2), Columns: r.GetFieldValue<string[]>(3), Schema: Text(r, 4), Target: Text(r, 5), Referenced: r.GetFieldValue<string[]>(6), Definition: r.GetString(7), Validated: r.GetBoolean(8)),
             cancellationToken).ConfigureAwait(false))
         {
             if (!tables.TryGetValue(row.Table, out var table))
@@ -192,7 +192,7 @@ internal sealed class PostgreSqlSchemaReader(DbConnection connection, string sch
                     table.PrimaryKey.AddRange(row.Columns);
                     break;
                 case "f":
-                    table.ForeignKeys.Add(new DbForeignKey(row.Name, row.Columns, row.Schema!, row.Target!, row.Referenced));
+                    table.ForeignKeys.Add(new DbForeignKey(row.Name, row.Columns, row.Schema!, row.Target!, row.Referenced) { Enforced = row.Validated });
                     break;
                 default:
                     table.Checks.Add(new DbCheck(row.Name, row.Definition, row.Columns));
@@ -203,17 +203,33 @@ internal sealed class PostgreSqlSchemaReader(DbConnection connection, string sch
         // Unique rules, constraints and plain unique indexes alike; an index over an expression or a part of the rows says nothing about the column itself.
         const string Indexes = """
             SELECT c.relname, x.relname, i.indisvalid,
-              ARRAY(SELECT a.attname::text FROM unnest(i.indkey::int2[]) WITH ORDINALITY AS u(n, o) JOIN pg_catalog.pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = u.n WHERE u.o <= i.indnkeyatts ORDER BY u.o)
+              ARRAY(SELECT a.attname::text FROM unnest(i.indkey::int2[]) WITH ORDINALITY AS u(n, o) JOIN pg_catalog.pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = u.n WHERE u.o <= i.indnkeyatts ORDER BY u.o),
+              i.indisunique, i.indisprimary
             FROM pg_catalog.pg_index i
             JOIN pg_catalog.pg_class c ON c.oid = i.indrelid
             JOIN pg_catalog.pg_class x ON x.oid = i.indexrelid
             """;
-        foreach (var (table, unique) in await QueryAsync(
-            Indexes + " " + InSchema + " AND i.indisunique AND NOT i.indisprimary AND i.indpred IS NULL AND i.indexprs IS NULL ORDER BY c.relname, x.relname",
-            r => (r.GetString(0), new DbUnique(r.GetString(1), r.GetFieldValue<string[]>(3), r.GetBoolean(2))),
+        foreach (var (table, index, unique, primary) in await QueryAsync(
+            Indexes + " " + InSchema
+            // A hash, GIN, GiST or BRIN index gives a list no order; a unique index is always a B-tree.
+            + " AND i.indpred IS NULL AND i.indexprs IS NULL AND x.relam = (SELECT oid FROM pg_catalog.pg_am WHERE amname = 'btree') ORDER BY c.relname, x.relname",
+            r => (r.GetString(0), new DbUnique(r.GetString(1), r.GetFieldValue<string[]>(3), r.GetBoolean(2)), r.GetBoolean(4), r.GetBoolean(5)),
             cancellationToken).ConfigureAwait(false))
         {
-            tables.GetValueOrDefault(table)?.Uniques.Add(unique);
+            if (!tables.TryGetValue(table, out var found))
+            {
+                continue;
+            }
+
+            if (index.Valid && index.Columns.Count > 0)
+            {
+                found.LeadingColumns.Add(index.Columns[0]);
+            }
+
+            if (unique && !primary)
+            {
+                found.Uniques.Add(index);
+            }
         }
     }
 }

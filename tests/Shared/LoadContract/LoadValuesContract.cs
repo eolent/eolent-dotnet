@@ -268,6 +268,33 @@ public abstract partial class LoadContract
         """;
 
     [Fact]
+    public async Task Every_cell_of_the_users_file_that_a_spreadsheet_would_run_is_held_back_and_read_back_as_it_was()
+    {
+        await using var host = await HostAsync();
+        var file = Path.Combine(_folder, "users.csv");
+        var ann = Guid.NewGuid();
+        host.Services.GetRequiredService<Users>().All.Add((TenantA, ann, "ann@example.com"));
+        Write("people", [new() { ["id"] = -1, ["login"] = "@ann", ["email"] = "+a@old.example.com", ["active"] = "=2+3" }]);
+        Write("clients", Clients(1));
+        var bill = Bill(1, 1);
+        bill["seller"] = -1;
+        Write("bills", [bill]);
+
+        var first = await RunAsync(host, mapping: WithUsers, usersFile: file);
+
+        Assert.Contains(first.Listed, static l => l.Code == "unmatched-user");
+        var lines = await File.ReadAllLinesAsync(file);
+        Assert.Equal("'-1,'@ann,'+a@old.example.com,'=2+3,", lines[1]);
+        lines[1] += ann.ToString();
+        await File.WriteAllLinesAsync(file, lines);
+
+        var again = await RunAsync(host, mapping: WithUsers, usersFile: file);
+
+        Assert.Equal(lines, await File.ReadAllLinesAsync(file));
+        Assert.DoesNotContain(again.Listed, static l => l.Code == "unmatched-user");
+    }
+
+    [Fact]
     public async Task Users_come_from_the_users_file_and_a_missing_one_is_listed_and_not_made()
     {
         await using var host = await HostAsync();

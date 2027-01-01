@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 
 namespace Eolent.Cli.Db;
@@ -73,6 +74,9 @@ internal sealed class DbTable
 
     public List<DbUnique> Uniques { get; } = [];
 
+    /// <summary>The columns that lead an index of the whole table (the primary key's among them): a list can be sorted and filtered by them without a scan.</summary>
+    public HashSet<string> LeadingColumns { get; } = new(StringComparer.Ordinal);
+
     public List<DbCheck> Checks { get; } = [];
 
     public List<string> Triggers { get; } = [];
@@ -117,7 +121,11 @@ internal sealed class DbColumn
     public string? DefaultName { get; set; }
 }
 
-internal sealed record DbForeignKey(string Name, IReadOnlyList<string> Columns, string Schema, string Table, IReadOnlyList<string> ReferencedColumns);
+internal sealed record DbForeignKey(string Name, IReadOnlyList<string> Columns, string Schema, string Table, IReadOnlyList<string> ReferencedColumns)
+{
+    /// <summary>The database holds every row to it: it is validated and not switched off.</summary>
+    public bool Enforced { get; init; } = true;
+}
 
 internal sealed record DbUnique(string Name, IReadOnlyList<string> Columns, bool Valid);
 
