@@ -68,6 +68,11 @@ public sealed partial class CliApp
             return null;
         }
 
+        if (File.Exists(Path.Combine(api, entity + "Lines.cs")))
+        {
+            return $"{entity} has lines, and this command does not convert a record with lines: add the soft delete to it by hand (the class, the manifest and the endpoints as eolent entity add --delete writes them; its restore answers the record with its lines, {entity}Endpoints.DocumentAsync)";
+        }
+
         var route = ApiRoute.Read(text, entity, plural);
         if (!text.Contains($"MapDelete(\"/api/v1/{route.Segment}/{{", StringComparison.Ordinal))
         {

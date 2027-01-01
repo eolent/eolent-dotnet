@@ -255,6 +255,14 @@ public sealed class AuditEntryFactory
     public EventEnvelope CreateChange(AuditKind kind, string resourceType, string? resourceId, Guid? tenantId, IReadOnlyList<AuditChange> changes, string? action = null)
         => Create(kind, resourceType, resourceId, tenantId, changes, action, count: null);
 
+    /// <summary>The audit event of a change of a line (spec/lines.md section 8): like <see cref="CreateChange"/>, with <c>parent</c> naming the record the line belongs to.</summary>
+    public EventEnvelope CreateLineChange(AuditKind kind, string resourceType, string? resourceId, Guid? tenantId, IReadOnlyList<AuditChange> changes, string recordType, string recordId)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(recordType);
+        ArgumentException.ThrowIfNullOrEmpty(recordId);
+        return Create(kind, resourceType, resourceId, tenantId, changes, action: null, count: null, (recordType, recordId));
+    }
+
     /// <summary>The audit event of an import: <c>kind</c> <c>action</c>, <c>action</c> <c>import</c>, the entity with no id, and <paramref name="count"/> records created (spec/import.md section 6).</summary>
     public EventEnvelope CreateImport(string resourceType, Guid? tenantId, int count)
         => Create(AuditKind.Action, resourceType, resourceId: null, tenantId, [], "import", count);
@@ -308,7 +316,7 @@ public sealed class AuditEntryFactory
         }
     }
 
-    private EventEnvelope Create(AuditKind kind, string resourceType, string? resourceId, Guid? tenantId, IReadOnlyList<AuditChange> changes, string? action, int? count)
+    private EventEnvelope Create(AuditKind kind, string resourceType, string? resourceId, Guid? tenantId, IReadOnlyList<AuditChange> changes, string? action, int? count, (string Type, string Id)? parent = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(resourceType);
         ArgumentNullException.ThrowIfNull(changes);
@@ -349,6 +357,11 @@ public sealed class AuditEntryFactory
             entry["count"] = count;
         }
 
+        if (parent is { } record)
+        {
+            entry["parent"] = new JsonObject { ["type"] = record.Type, ["id"] = record.Id };
+        }
+
         if (context.ActorType == ActorType.Agent)
         {
             entry["onBehalfOf"] = new JsonObject { ["type"] = "user", ["id"] = context.OnBehalfOf };
@@ -356,6 +369,16 @@ public sealed class AuditEntryFactory
 
         AddChanges(entry, changes);
         return _events.Create(tenantId is null ? HostEntryEvent : EntryEvent, JsonSerializer.SerializeToElement(entry), subject: null, id);
+    }
+
+    // The entry of a numbered record is made before its number is taken: the data layer says its changes again once the record has it. All else of the entry stays as it was made.
+    internal EventEnvelope WithChanges(EventEnvelope envelope, IReadOnlyList<AuditChange> changes)
+    {
+        var entry = JsonObject.Create(envelope.Data)!;
+        entry.Remove("changes");
+        entry.Remove("changesTruncated");
+        AddChanges(entry, changes);
+        return envelope with { Data = JsonSerializer.SerializeToElement(entry) };
     }
 
     /// <summary>

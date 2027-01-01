@@ -32,11 +32,16 @@ public static class EolentDataServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(configure);
         services.AddDbContext<TContext>((provider, options) =>
         {
+            // EF Core logs a failed command and a failed save at Error with the database's exception, and SQL Server's message of a taken unique value holds that value. The failure still reaches the caller as an exception, and
+            // whoever does not handle it logs it. An application that wants EF's own entry sets the level of Microsoft.EntityFrameworkCore.Update to Debug.
+            options.ConfigureWarnings(static warnings => warnings.Log((CoreEventId.SaveChangesFailed, LogLevel.Debug), (RelationalEventId.CommandError, LogLevel.Debug)));
             configure(provider, options);
             QuietRefusals(provider, options);
         });
         services.TryAddScoped<EolentDbContext>(static sp => sp.GetRequiredService<TContext>());
         services.TryAddScoped<IUnitOfWork, EfUnitOfWork<TContext>>();
+        // The lines of a record that is removed for good go with it (spec/lines.md section 7).
+        services.TryAddEnumerable(ServiceDescriptor.Scoped<IDeletionHandler, LinesDeletionHandler<TContext>>());
         services.TryAddScoped<IOutboxStore, EfOutboxStore<TContext>>();
         services.TryAddScoped<SoftDeleteOperations<TContext>>();
         // The generated endpoints of a soft-deletable entity (eolent entity add --delete) cannot name the application's context, so they ask for the base type: the same scoped context, resolved through EolentDbContext above.

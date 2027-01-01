@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Eolent.Billing.Domain;
 using Eolent.Kernel.Persistence;
@@ -34,6 +35,31 @@ public abstract class SoftDeleteContract
         db.Memos.Add(note);
         await db.SaveChangesAsync();
         return note.Id;
+    }
+
+    [Fact]
+    public async Task What_a_history_asks_finds_a_record_and_its_name_only_in_its_tenant_and_a_deleted_name_only_when_asked()
+    {
+        var database = Guid.NewGuid().ToString();
+        using var scope = AmbientTenantContext.Use(TenantA);
+        var id = await CreateAsync(database, "n-1");
+        await using var db = Context(database);
+
+        Assert.True(await db.HasRecordAsync<Memo>(id, CancellationToken.None));
+        Assert.Equal("n-1", (await db.RecordNamesAsync<Memo>([id, Guid.CreateVersion7()], static m => m.Code, includeDeleted: false, CancellationToken.None))[id]);
+        using (AmbientTenantContext.Use(TenantB))
+        {
+            await using var other = Context(database);
+            Assert.False(await other.HasRecordAsync<Memo>(id, CancellationToken.None));
+            Assert.Empty(await other.RecordNamesAsync<Memo>([id], static m => m.Code, includeDeleted: true, CancellationToken.None));
+        }
+
+        db.Memos.Remove(await db.Memos.SingleAsync());
+        await db.SaveChangesAsync();
+
+        Assert.False(await db.HasRecordAsync<Memo>(id, CancellationToken.None));
+        Assert.Empty(await db.RecordNamesAsync<Memo>([id], static m => m.Code, includeDeleted: false, CancellationToken.None));
+        Assert.Equal("n-1", (await db.RecordNamesAsync<Memo>([id], static m => m.Code, includeDeleted: true, CancellationToken.None))[id]);
     }
 
     [Fact]

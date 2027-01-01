@@ -160,7 +160,7 @@ public sealed class McpTests : IDisposable
 
             Assert.Equal(File.ReadAllText(approved), text);
             Assert.DoesNotContain(tools, static t => t.Name == "apply_migrations");
-            Assert.Equal(22, tools.Count);
+            Assert.Equal(23, tools.Count);
             // Neither database tool takes a connection string or the name that confirms a run, and there is none that applies.
             Assert.All(tools.Where(static t => t.Name is "import_database" or "show_adoption"), static t => Assert.DoesNotContain(
                 t.ProtocolTool.InputSchema.GetProperty("properties").EnumerateObject().Select(static p => p.Name), static n => n is "apply" or "database" or "connectionString"));
