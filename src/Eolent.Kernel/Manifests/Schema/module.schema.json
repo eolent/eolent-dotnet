@@ -208,8 +208,8 @@
         "name": { "type": "string", "pattern": "^[A-Z][A-Za-z0-9]*$" },
         "description": { "type": "string" },
         "tenancy": {
-          "description": "Whether instances belong to a tenant.",
-          "enum": ["none", "tenantScoped"],
+          "description": "Whether instances belong to a tenant. boundTenant (ADR 0017): the table has no tenant column and all rows belong to the bound tenant the deployment names.",
+          "enum": ["none", "tenantScoped", "boundTenant"],
           "default": "tenantScoped"
         },
         "softDelete": { "type": "boolean", "default": false },

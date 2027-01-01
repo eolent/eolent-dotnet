@@ -8,6 +8,7 @@ using Eolent.Kernel.Domain;
 using Eolent.Kernel.Errors;
 using Eolent.Kernel.Events;
 using Eolent.Kernel.Idempotency;
+using Eolent.Kernel.Loading;
 using Eolent.Kernel.Outbox;
 using Eolent.Kernel.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -192,20 +193,48 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase, IBatchWithoutSavepo
             return await work(cancellationToken).ConfigureAwait(false);
         }
 
+        return await ExecuteOwnedAsync(work, System.Data.IsolationLevel.Serializable, cancellationToken).ConfigureAwait(false);
+    }
+
+    // A constraint or a trigger of the other application that is checked at the commit (PostgreSQL, deferred) speaks of the rows this transaction wrote to its tables, deleted ones included.
+    private Exception? RefusedAtCommit(System.Data.Common.DbException exception)
+    {
+        if (!_context.WroteImported)
+        {
+            return null;
+        }
+
+        return (Exception?)UniqueViolations.Read(new DbUpdateException(exception.Message, exception)) ?? DatabaseRefusals.Read(exception);
+    }
+
+    /// <inheritdoc />
+    public override async Task<T> ExecuteInTransactionAsync<T>(Func<CancellationToken, Task<T>> work, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(work);
+        if (_context.Database.CurrentTransaction is not null || _context.Database.ProviderName?.Contains("InMemory", StringComparison.Ordinal) == true)
+        {
+            return await work(cancellationToken).ConfigureAwait(false);
+        }
+
+        return await ExecuteOwnedAsync(work, System.Data.IsolationLevel.ReadCommitted, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<T> ExecuteOwnedAsync<T>(Func<CancellationToken, Task<T>> work, System.Data.IsolationLevel isolation, CancellationToken cancellationToken)
+    {
         var attempt = 0;
         try
         {
-            return await ExecuteSerializableCoreAsync(work, () => attempt++ > 0, cancellationToken).ConfigureAwait(false);
+            return await ExecuteOwnedCoreAsync(work, isolation, () => attempt++ > 0, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is not ConcurrencyConflictException && SerializationFailures.Is(exception))
         {
             // The attempts of the provider's retrying strategy are used up (or it is off) and the database still reports that this transaction lost against a concurrent one: that is a lost race,
             // the same as a stale version, and ConflictRetry repeats the use case for it.
-            throw new ConcurrencyConflictException("A serializable transaction lost against a concurrent one.", exception);
+            throw new ConcurrencyConflictException("The transaction lost against a concurrent one.", exception);
         }
     }
 
-    private async Task<T> ExecuteSerializableCoreAsync<T>(Func<CancellationToken, Task<T>> work, Func<bool> repeated, CancellationToken cancellationToken)
+    private async Task<T> ExecuteOwnedCoreAsync<T>(Func<CancellationToken, Task<T>> work, System.Data.IsolationLevel isolation, Func<bool> repeated, CancellationToken cancellationToken)
     {
         return await _context.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
         {
@@ -219,11 +248,20 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase, IBatchWithoutSavepo
                 _idempotency?.RestoreTakenClaims();
             }
 
-            var transaction = await _context.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken).ConfigureAwait(false);
+            var transaction = await _context.Database.BeginTransactionAsync(isolation, cancellationToken).ConfigureAwait(false);
             await using (transaction.ConfigureAwait(false))
             {
+                _context.WroteImported = false;
                 var result = await work(cancellationToken).ConfigureAwait(false);
-                await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+                }
+                catch (System.Data.Common.DbException exception) when (RefusedAtCommit(exception) is { } refused)
+                {
+                    throw refused;
+                }
+
                 _idempotency?.ForgetTakenClaims();
                 return result;
             }
@@ -305,7 +343,7 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase, IBatchWithoutSavepo
                     kept = keep(answer);
                     if (kept)
                     {
-                        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+                        await CommitBatchAsync(transaction, cancellationToken).ConfigureAwait(false);
                         _idempotency?.ForgetTakenClaims();
                     }
                     else
@@ -338,6 +376,19 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase, IBatchWithoutSavepo
         }
 
         return result;
+    }
+
+    // Under CommitOnce a commit that failed without the database saying no is not repeated, neither by the execution strategy nor by the caller.
+    private static async Task CommitBatchAsync(IDbContextTransaction transaction, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (CommitOnce.IsOn && exception is not OperationCanceledException && !RefusedCommits.Is(exception))
+        {
+            throw new CommitUnknownException(exception);
+        }
     }
 
     private sealed class Batch(EfUnitOfWork<TContext> unit, IDbContextTransaction transaction) : IUnitOfWorkBatch

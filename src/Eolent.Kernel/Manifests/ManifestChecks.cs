@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Eolent.Kernel.Authorization;
 using Eolent.Kernel.Versioning;
 
 namespace Eolent.Kernel.Manifests;
@@ -229,17 +230,31 @@ internal static class ManifestChecks
 
             if (operation.Entity is not null)
             {
-                // Spec/permissions.md section 2 refuses a permission held by everyone on an operation that changes a boundTenant entity. This kernel has no such entity: its schema and model know tenantScoped
-                // and none only, so a manifest that declares a boundTenant entity is refused when it is read, before any permission is looked at. When boundTenant entities are supported, add the rule here
-                // (the hub's scripts/manifest-checks.mjs has it).
                 if (!entities.TryGetValue(operation.Entity, out var entity))
                 {
                     problems.Add($"operation \"{operation.OperationId}\" names undeclared entity \"{operation.Entity}\"");
                 }
-                else if (entity.Tenancy != operation.Tenancy)
+                else if ((entity.Tenancy == Tenancy.BoundTenant ? Tenancy.TenantScoped : entity.Tenancy) != operation.Tenancy)
                 {
                     problems.Add($"operation \"{operation.OperationId}\" has tenancy \"{Name(operation.Tenancy)}\" but its entity \"{operation.Entity}\" has \"{Name(entity.Tenancy)}\"");
                 }
+                else if (entity.Tenancy == Tenancy.BoundTenant && operation.Method != "GET" && operation.Permission is { } held
+                    && manifest.Permissions.Any(p => p.Name == held && p.HeldByEveryone))
+                {
+                    // Spec/permissions.md section 2: the role Everyone is held in every tenant, and only the bound tenant may change these rows.
+                    problems.Add($"operation \"{operation.OperationId}\" writes boundTenant entity \"{operation.Entity}\" but its permission \"{held}\" is held by everyone");
+                }
+            }
+        }
+
+        // A permission is checked by its name alone, and one that creates boundTenant rows passes no check outside the bound tenant. Shared with an operation of another entity, or of none, it would take that one away too.
+        foreach (var (create, permission) in BoundCreatePermissions.Creates(manifest))
+        {
+            foreach (var other in manifest.Operations.Where(o => o.Permission == permission
+                && (o.Entity is null || (entities.TryGetValue(o.Entity, out var its) && its.Tenancy != Tenancy.BoundTenant))))
+            {
+                var of = other.Entity is null ? "" : $" of entity \"{other.Entity}\"";
+                problems.Add($"operation \"{other.OperationId}\"{of} has the permission \"{permission}\" of \"{create.OperationId}\", which creates boundTenant rows and passes only in the bound tenant: give it a permission of its own");
             }
         }
 
@@ -537,7 +552,12 @@ internal static class ManifestChecks
         }
     }
 
-    private static string Name(Tenancy tenancy) => tenancy == Tenancy.None ? "none" : "tenantScoped";
+    private static string Name(Tenancy tenancy) => tenancy switch
+    {
+        Tenancy.None => "none",
+        Tenancy.BoundTenant => "boundTenant",
+        _ => "tenantScoped",
+    };
 
     private static void CheckPrefix(List<string> problems, string kind, IEnumerable<string> names, string prefix)
     {

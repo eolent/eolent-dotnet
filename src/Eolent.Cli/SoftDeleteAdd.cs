@@ -61,7 +61,7 @@ public sealed partial class CliApp
         }
 
         var text = File.ReadAllText(endpointsPath);
-        var plural = Regex.Match(text, "RequirePermission\\(\"" + Regex.Escape(module) + "\\.(?<plural>[A-Z][A-Za-z0-9]*)\\.Read\"\\)", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)).Groups["plural"].Value;
+        var plural = CliApp.ReadPermission(module, text).Groups["plural"].Value;
         if (plural.Length == 0)
         {
             session.Fail($"{endpointsPath} does not look like the endpoints of an entity made by eolent entity add (its Read permission): make the delete keep the row by hand (docs/plans/soft-delete.md).");
@@ -134,11 +134,8 @@ public sealed partial class CliApp
 
         if (screens)
         {
+            // The code is written by now: a failure here is in the report, and the hints below are said all the same.
             await ConvertScreensAsync(session, root, web!, moduleFolder, entity).ConfigureAwait(false);
-            if (session.Failed)
-            {
-                return null;
-            }
         }
         else if (web is not null)
         {
@@ -186,7 +183,7 @@ public sealed partial class CliApp
             new(Path.Combine(moduleFolder, ns + ".Domain", entity + ".cs"), "the class keeps its row when deleted (ISoftDeletable)", code => SoftDomain(code, entity)),
             new(Path.Combine(moduleFolder, ns + ".Application", entity + "Store.cs"), "the store lists the deleted rows", code => SoftOnce(code, "ListDeletedAsync(", "void Remove(" + entity + " entity);\n", Snippet("SoftStore"), true)),
             new(Path.Combine(moduleFolder, ns + ".Application", entity + "Service.cs"), "the service lists the deleted rows", code => SoftServiceCode(code, Snippet("SoftService"))),
-            new(Path.Combine(moduleFolder, ns + ".Infrastructure", entity + "Store.cs"), "the model index and the deleted list of the store", code => SoftInfra(code, entity, Snippet("SoftInfra"))),
+            new(Path.Combine(moduleFolder, ns + ".Infrastructure", entity + "Store.cs"), "the model index and the deleted list of the store", code => SoftInfra(code, entity, Snippet(code.Contains(entity + "Order.Properties", StringComparison.Ordinal) ? "SoftInfra" : "SoftInfraNewestFirst"))),
             new(Path.Combine(moduleFolder, ns + ".Api", entity + "Endpoints.cs"), "restore, purge, the deleted list and the deleted fields", code => SoftEndpoints(code, module, entity, plural, Snippet("SoftMap"))),
             new(Path.Combine(moduleFolder, ns + ".Api", "module.json"), "the Restore and Purge permissions and softDelete in the manifest", json => SoftManifest(json, module, entity, plural)),
             new(Path.Combine(tests, "Memory" + entity + "Store.cs"), "the test store lists the deleted rows", code => SoftOnce(code, "ListDeletedAsync(", "public void Remove(" + entity + " entity) => Rows.Remove(entity);\n", Snippet("SoftFake"), true), false),
@@ -351,19 +348,21 @@ public sealed partial class CliApp
 
         code = code.Insert(filterable.Index + filterable.Length - 2, ", SoftDeleteEndpoints.DeletedFilter");
         code = ReplaceOnce(code, "        var sort = request.Sort[0];\n", $"        var sort = request.Sort[0];\n        // filter[deleted]=true lists the deleted rows (403 unless the caller may restore or purge); false is no filter.\n        var deleted = await SoftDeleteEndpoints.RequestsDeletedAsync(context, request, \"{module}.{plural}.Restore\", \"{module}.{plural}.Purge\").ConfigureAwait(false);\n\n", "the list handler: after var sort = request.Sort[0]; add the deleted check (see the generated code of a new entity)");
+        // A list made since it can be sorted takes the search and the order in its filter, so the deleted list has them too; only an older one needs what follows.
+        var ordered = code.Contains(entity + "Order.Properties", StringComparison.Ordinal);
         const string Shortcut = "sort.Property == \"sortOrder\" && !sort.Descending && request.Search is null)";
-        if (code.Contains("\"sortOrder\"", StringComparison.Ordinal))
+        if (!ordered && code.Contains("\"sortOrder\"", StringComparison.Ordinal))
         {
             // A lookup lists by its order through a shortcut that reads live rows only: the deleted list must not take it.
             code = ReplaceOnce(code, Shortcut, Shortcut[..^1] + " && !deleted)", "the sortOrder shortcut of the list: add && !deleted to its condition");
         }
         var filter = Regex.Match(code, @"        var filter = new " + entity + @"Filter\([^\r\n]*\);\n", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
-        if (!filter.Success)
+        if (!ordered && !filter.Success)
         {
             throw new InvalidOperationException($"no \"var filter = new {entity}Filter(...)\" found in the list handler; refuse q with filter[deleted]=true by hand");
         }
 
-        code = code.Insert(filter.Index + filter.Length, "        // The deleted rows have no search (and no other order than newest first): q with filter[deleted]=true is refused, not ignored.\n        if (deleted && request.Search is not null)\n        {\n            throw new EolentValidationException([ValidationItem.InvalidParameter(\"q\")]);\n        }\n\n");
+        code = ordered ? code : code.Insert(filter.Index + filter.Length, "        // The deleted rows have no search (and no other order than newest first): q with filter[deleted]=true is refused, not ignored.\n        if (deleted && request.Search is not null)\n        {\n            throw new EolentValidationException([ValidationItem.InvalidParameter(\"q\")]);\n        }\n\n");
         // A lookup has a second handler (ListInOrderAsync) with the same total: the first one is the handler of the list.
         const string Total = "await service.CountAsync(filter, context.RequestAborted).ConfigureAwait(false) : null;";
         var total = code.IndexOf(Total, StringComparison.Ordinal);

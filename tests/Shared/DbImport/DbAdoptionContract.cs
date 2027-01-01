@@ -76,6 +76,9 @@ public abstract class DbAdoptionContract(ITestOutputHelper output)
         // The other application's own insert, with its column list, gets an identifier.
         await database.ExecuteAsync("INSERT INTO shop.categories (name) VALUES ('Herbal')");
         Assert.Equal(["1"], await database.ColumnAsync("SELECT COUNT(eolent_id) FROM shop.categories WHERE name = 'Herbal'"));
+        // Keys nobody can guess, the filled ones and the default's (hub ADR 0018). The version is the digit after the second hyphen: 4, or from PostgreSQL 18 also 7.
+        var (text, versions) = Postgres(database) ? ("CAST(eolent_id AS text)", "47") : ("CAST(eolent_id AS char(36))", "4");
+        Assert.All(await database.ColumnAsync($"SELECT {text} FROM shop.categories"), id => Assert.Contains(id[14], versions));
         await database.ExecuteAsync("DELETE FROM shop.categories WHERE name = 'Herbal'");
     }
 
@@ -508,8 +511,11 @@ public abstract class DbAdoptionContract(ITestOutputHelper output)
         command.CommandTimeout = 300;
         using var stop = new CancellationTokenSource(TimeSpan.FromMinutes(2));
         var fill = command.ExecuteNonQueryAsync(stop.Token);
-        var count = "SELECT COUNT(*) FROM shop.big" + (Postgres(database) ? "" : " WITH (NOLOCK)") + " WHERE eolent_id IS NOT NULL AND label <> 'new'";
-        while (!fill.IsCompleted && (await database.ColumnAsync(count))[0] == "0")
+        // The first filled row is enough: counting them all takes longer than the rest of the fill on a quick server.
+        var filled = Postgres(database)
+            ? "SELECT COUNT(*) FROM (SELECT 1 AS one FROM shop.big WHERE eolent_id IS NOT NULL AND label <> 'new' LIMIT 1) f"
+            : "SELECT COUNT(*) FROM (SELECT TOP (1) 1 AS one FROM shop.big WITH (NOLOCK) WHERE eolent_id IS NOT NULL AND label <> 'new') f";
+        while (!fill.IsCompleted && (await database.ColumnAsync(filled))[0] == "0")
         {
             await Task.Delay(10);
         }
