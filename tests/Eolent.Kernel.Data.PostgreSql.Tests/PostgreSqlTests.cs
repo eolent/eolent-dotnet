@@ -119,6 +119,17 @@ public sealed class PostgreSqlSoftDeleteTests(PostgreSqlFixture fixture) : SoftD
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
 }
 
+/// <summary>The lines of a record on a real PostgreSql: the filter through the record translates, the order of the deletes holds.</summary>
+[Collection("postgresql")]
+[Trait("Category", "Database")]
+public sealed class PostgreSqlRecordLinesTests(PostgreSqlFixture fixture) : RecordLinesContract
+{
+    // The contract opens the same database several times; it is created once, empty, for the model of the contract.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _databases = new();
+
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(_databases.GetOrAdd(database, fixture.EmptyConnectionString));
+}
+
 /// <summary>A deleted row keeps its unique key, on a real PostgreSQL.</summary>
 [Collection("postgresql")]
 [Trait("Category", "Database")]
