@@ -275,7 +275,7 @@ internal sealed class SalesModule : IEolentModule
 
 internal static class SalesWriters
 {
-    public static void AddSalesWriters(this IServiceCollection services, bool updates = true, bool resolvesErased = false)
+    public static void AddSalesWriters(this IServiceCollection services, bool updates = true, bool deletesInvoices = false, bool resolvesErased = false)
     {
         services.AddEolentLoadWriter(new LoadWriter<CreateCustomer>
         {
@@ -292,7 +292,7 @@ internal static class SalesWriters
                 return Task.CompletedTask;
             },
         });
-        services.AddEolentLoadWriter(new LoadWriter<CreateInvoice> { Module = "sales", Entity = "Invoice", RecordType = typeof(Invoice), MayMark = ["Sales.Invoices.NegativeTotal", "Sales.Invoices.CustomerErased"], ResolvesErased = resolvesErased ? ["customerId"] : [], MayLeaveOut = ["Sales.Invoices.NothingToBill"], Create = CreateInvoiceAsync });
+        services.AddEolentLoadWriter(new LoadWriter<CreateInvoice> { Module = "sales", Entity = "Invoice", RecordType = typeof(Invoice), MayMark = ["Sales.Invoices.NegativeTotal", "Sales.Invoices.CustomerErased"], ResolvesErased = resolvesErased ? ["customerId"] : [], MayLeaveOut = ["Sales.Invoices.NothingToBill"], Create = CreateInvoiceAsync, Delete = deletesInvoices ? DeleteInvoiceAsync : null });
         services.AddEolentLoadWriter(new LoadWriter<CreateDeal> { Module = "sales", Entity = "Deal", RecordType = typeof(Deal), Create = CreateDealAsync, Delete = DeleteDealAsync });
         services.AddEolentLoadWriter(new LoadWriter<CreateProject>
         {
@@ -385,6 +385,13 @@ internal static class SalesWriters
         }
 
         db.Customers.Remove(await db.Customers.SingleAsync(c => c.Id == id, cancellationToken));
+        await services.GetRequiredService<IUnitOfWork>().CommitAsync(cancellationToken);
+    }
+
+    public static async Task DeleteInvoiceAsync(IServiceProvider services, Guid id, CancellationToken cancellationToken)
+    {
+        var db = services.GetRequiredService<LoadContext>();
+        db.Invoices.Remove(await db.Invoices.SingleAsync(i => i.Id == id, cancellationToken));
         await services.GetRequiredService<IUnitOfWork>().CommitAsync(cancellationToken);
     }
 

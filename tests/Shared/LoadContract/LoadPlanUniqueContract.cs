@@ -41,7 +41,10 @@ public abstract partial class LoadContract
         var clients = Clients(5);
         clients[1]["code"] = " C001 ";
         Write("clients", clients);
-        Write("bills", Bills(6));
+        var bills = Bills(6);
+        // This one refers to a refused row and lacks a number too: it is not rejected only because of that row.
+        bills[5]["no"] = null;
+        Write("bills", bills);
 
         var plan = await PlanUniqueAsync(host);
 
@@ -49,7 +52,7 @@ public abstract partial class LoadContract
         Assert.Equal(
             ["oldshop:bills:1 customerId Eolent.Validation.UnknownValue", "oldshop:bills:6 customerId Eolent.Validation.UnknownValue", "oldshop:clients:2 code Eolent.Validation.Duplicate"],
             plan.Rejected.Select(static r => $"{r.LegacyId} {r.Field} {r.Code}").Order(StringComparer.Ordinal));
-        Assert.Equal([(1, 0), (2, 2)], plan.Entries.Select(static e => (e.Rejected, e.ForReferred)));
+        Assert.Equal([(1, 0), (2, 1)], plan.Entries.Select(static e => (e.Rejected, e.ForReferred)));
         Assert.DoesNotContain("C001", string.Join(';', plan.Repeated.Select(Told)) + string.Join(';', plan.Rejected), StringComparison.Ordinal);
 
         // What the plan said is what the run does.
@@ -81,6 +84,57 @@ public abstract partial class LoadContract
         Write("clients", more.Skip(2).ToList());
         var gone = await PlanUniqueAsync(host);
         Assert.Equal(["Sales.Customer code Eolent.Validation.Duplicate oldshop:clients:3 there"], gone.Repeated.Select(Told));
+    }
+
+    [Theory]
+    [InlineData(" C001")]
+    [InlineData("C001 ")]
+    public async Task A_plan_counts_the_spaces_of_a_value_as_the_index_does(string held)
+    {
+        await using var host = await HostAsync();
+        Write("clients", Clients(1));
+        Write("bills", []);
+        await RunAsync(host);
+        await ReadAsync(host, TenantA, db => db.Customers.ExecuteUpdateAsync(s => s.SetProperty(c => c.Code, held)));
+
+        var clients = Clients(2);
+        clients[1]["code"] = "C001";
+        Write("clients", clients.Skip(1).ToList());
+        var plan = await PlanUniqueAsync(host);
+        var result = await RunAsync(host);
+
+        // Which of the two the database counts as C001 differs; what the plan said is what the run does.
+        Assert.Equal(result.Rejected.Select(static r => r.LegacyId), plan.Rejected.Select(static r => r.LegacyId));
+        Assert.Equal(plan.Rejected.Count, plan.Repeated.Count);
+        if (held.StartsWith(' '))
+        {
+            Assert.Empty(plan.Repeated);
+        }
+    }
+
+    [Fact]
+    public async Task A_plan_says_which_old_rows_a_run_refuses()
+    {
+        const string First = "A run loads only the first of the old rows that share a value.";
+        const string Every = "Where the application holds a value already, a run refuses every old row with it.";
+        await using var host = await HostAsync();
+        await File.WriteAllTextAsync(Path.Combine(_folder, "mapping.json"), Mapping);
+        var clients = Clients(2);
+        Write("clients", clients);
+        Write("bills", []);
+        await RunAsync(host);
+
+        var more = Clients(3);
+        more[2]["code"] = "C001";
+        Write("clients", more);
+        var (_, shared) = await CommandAsync(host, args: "plan");
+        Assert.Contains(First, shared, StringComparison.Ordinal);
+        Assert.DoesNotContain(Every, shared, StringComparison.Ordinal);
+
+        Write("clients", more.Skip(2).ToList());
+        var (_, held) = await CommandAsync(host, args: "plan");
+        Assert.Contains(Every, held, StringComparison.Ordinal);
+        Assert.DoesNotContain(First, held, StringComparison.Ordinal);
     }
 
     [Fact]

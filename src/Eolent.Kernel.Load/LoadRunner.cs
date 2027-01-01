@@ -78,6 +78,14 @@ public sealed class LoadRequest
 /// <param name="Deleted">The records that the run would delete.</param>
 public sealed record LoadConfirmation(int Overwritten, int Deleted)
 {
+    /// <summary>Those of <see cref="Deleted"/> whose old row is still there and that the entry now leaves out; the old rows of the others are no longer there.</summary>
+    public int DeletedLeftOut { get; init; }
+
+    // The two ways an old record is gone, told apart where a person is asked: a change of "where" is easy to make by mistake.
+    internal string Cases()
+        => Deleted == 0 ? string.Empty
+            : string.Create(System.Globalization.CultureInfo.InvariantCulture, $" ({Deleted - DeletedLeftOut} whose old row is no longer there, {DeletedLeftOut} whose old row is there but the entry leaves it out)");
+
     /// <summary>Whether the run would change none.</summary>
     public bool IsEmpty => Overwritten == 0 && Deleted == 0;
 }
@@ -154,7 +162,7 @@ public static partial class LoadRunner
         catch (Exception exception) when (exception is not (LoadRefusedException or LoadFailedException or OperationCanceledException))
         {
             // Neither the message nor the exception goes on: either can repeat a value. Its type, and where it was thrown, say what happened.
-            throw new LoadFailedException("The run stopped: " + LoadStopped.Describe(exception)) { Trace = exception.StackTrace };
+            throw new LoadFailedException("The run stopped: " + LoadStopped.Describe(exception)) { Trace = LoadStopped.Trace(exception) };
         }
     }
 
@@ -235,7 +243,7 @@ public static partial class LoadRunner
     // The rows of an entry that it keeps, prepared, each with the number of rows that have its key: they follow each other.
     private static async IAsyncEnumerable<(PreparedRow Row, int Rows)> RowsOfAsync(
         ILoadSnapshot snapshot, LoadPlan plan, string source, PlanEntry entry, IReadOnlyDictionary<string, Guid?>? users, LoadEntryResult? result,
-        [EnumeratorCancellation] CancellationToken cancellationToken)
+        [EnumeratorCancellation] CancellationToken cancellationToken, HashSet<UInt128>? leftOut = null)
     {
         PreparedRow? previous = null;
         var rows = 0;
@@ -251,6 +259,11 @@ public static partial class LoadRunner
                 if (result is not null)
                 {
                     result.LeftOut++;
+                }
+
+                if (leftOut is not null && MapKeyOf(source, entry, values) is { } leftOutKey)
+                {
+                    leftOut.Add(leftOutKey);
                 }
 
                 continue;
@@ -274,6 +287,20 @@ public static partial class LoadRunner
         if (previous is not null)
         {
             yield return (previous, rows);
+        }
+    }
+
+    // The key of a row in the load map; null when the row has no usable key, so that no record was made from it.
+    private static UInt128? MapKeyOf(string source, PlanEntry entry, object?[] row)
+    {
+        try
+        {
+            return LoadValues.Key(row.Take(entry.Read.KeyLength)) is { } key ? LegacyIds.Short(LegacyIds.Of(source, entry.Mapping.Name, key).LegacyId) : null;
+        }
+        // A value the row cannot have, or of a type that cannot be a key: a row that is left out stops nothing.
+        catch (Exception failure) when (failure is LoadRowException or LoadRefusedException)
+        {
+            return null;
         }
     }
 
@@ -303,6 +330,9 @@ public static partial class LoadRunner
         private Dictionary<string, Guid?>? _users;
         // The keys of the rows each entry read and keeps: what is in the map and not here is gone.
         private readonly Dictionary<PlanEntry, HashSet<UInt128>> _seen = [];
+
+        // The keys of the rows each entry read and leaves out: a record that is gone and has one of them still has its old row.
+        private readonly Dictionary<PlanEntry, HashSet<UInt128>> _leftOut = [];
         private LoadConfirmation _confirmed = new(0, 0);
         private int _overwritten;
         private int _deletedGone;
@@ -359,7 +389,7 @@ public static partial class LoadRunner
                     await LaterAsync(snapshot, entry, result, cancellationToken).ConfigureAwait(false);
                 }
 
-                await GoneAsync(cancellationToken).ConfigureAwait(false);
+                await GoneAsync(results, cancellationToken).ConfigureAwait(false);
                 // After the records, the merges and what is gone: the history of a row is of the record that holds it now.
                 await CarryHistoryAsync(snapshot, cancellationToken).ConfigureAwait(false);
                 await AddFilesAsync(snapshot, cancellationToken).ConfigureAwait(false);
@@ -392,7 +422,8 @@ public static partial class LoadRunner
         {
             var batch = new List<PreparedRow>(request.BatchSize);
             var seen = _seen[entry] = [];
-            await foreach (var (row, rows) in ReadRowsAsync(snapshot, entry, result, cancellationToken).ConfigureAwait(false))
+            var leftOut = _leftOut[entry] = [];
+            await foreach (var (row, rows) in ReadRowsAsync(snapshot, entry, result, cancellationToken, leftOut).ConfigureAwait(false))
             {
                 Notice(entry, row);
                 if (row.LegacyKey is { } key)
@@ -402,7 +433,8 @@ public static partial class LoadRunner
 
                 if (row.LegacyId is { } legacyId)
                 {
-                    if (rows == 1 && _into.ContainsKey((entry.Entity, legacyId)))
+                    // A row that cannot be loaded is rejected as any other, not merged.
+                    if (rows == 1 && row.Rejection is null && _into.ContainsKey((entry.Entity, legacyId)))
                     {
                         // Written after the rows of the entity, when its survivor has its record.
                         _merging.Add((entry, row, result));
@@ -442,8 +474,8 @@ public static partial class LoadRunner
             }
         }
 
-        private IAsyncEnumerable<(PreparedRow Row, int Rows)> ReadRowsAsync(ILoadSnapshot snapshot, PlanEntry entry, LoadEntryResult? result, CancellationToken cancellationToken)
-            => RowsOfAsync(snapshot, plan, request.Mapping.Source, entry, _users, result, cancellationToken);
+        private IAsyncEnumerable<(PreparedRow Row, int Rows)> ReadRowsAsync(ILoadSnapshot snapshot, PlanEntry entry, LoadEntryResult? result, CancellationToken cancellationToken, HashSet<UInt128>? leftOut = null)
+            => RowsOfAsync(snapshot, plan, request.Mapping.Source, entry, _users, result, cancellationToken, leftOut);
 
         private void Reject(PlanEntry entry, LoadEntryResult result, PreparedRow row, LoadRowException rejection)
         {
@@ -640,7 +672,7 @@ public static partial class LoadRunner
         }
 
         // Of the references without a record, those whose old row has a tombstone (spec/load.md section 9.3).
-        private static async Task<Dictionary<(string Entity, string LegacyKey), Guid?>> ErasedAsync(
+        private async Task<Dictionary<(string Entity, string LegacyKey), Guid?>> ErasedAsync(
             EolentDbContext db, IEnumerable<PreparedRow> rows, Dictionary<(string Entity, string LegacyKey), Guid> found, CancellationToken cancellationToken)
         {
             var erased = new Dictionary<(string Entity, string LegacyKey), Guid?>();
@@ -651,10 +683,15 @@ public static partial class LoadRunner
             foreach (var target in missing)
             {
                 var entity = target.Key;
-                var keys = target.Distinct(StringComparer.Ordinal).Select(static id => LegacyIds.Sha256(id)).ToList();
-                foreach (var row in await db.Set<LoadTombstoneRow>().AsNoTracking().Where(t => t.Entity == entity && keys.Contains(t.LegacyKey)).ToListAsync(cancellationToken).ConfigureAwait(false))
+                // A merged row is erased with its survivor, also one that has no tombstone of its own.
+                var asked = target.Distinct(StringComparer.Ordinal).ToDictionary(static id => LegacyIds.Sha256(id), id => LegacyIds.Sha256(_into.GetValueOrDefault((entity, id), id)), StringComparer.Ordinal);
+                var keys = asked.Keys.Union(asked.Values, StringComparer.Ordinal).ToList();
+                var there = await db.Set<LoadTombstoneRow>().AsNoTracking().Where(t => t.Entity == entity && keys.Contains(t.LegacyKey))
+                    .ToDictionaryAsync(static t => t.LegacyKey, static t => t.RecordId, StringComparer.Ordinal, cancellationToken).ConfigureAwait(false);
+                foreach (var (own, survivor) in asked.Where(a => there.ContainsKey(a.Key) || there.ContainsKey(a.Value)))
                 {
-                    erased[(entity, row.LegacyKey)] = row.RecordId;
+                    // What the erasure left of the row's own record, or else of its survivor's.
+                    erased[(entity, own)] = there.GetValueOrDefault(own) ?? there.GetValueOrDefault(survivor);
                 }
             }
 

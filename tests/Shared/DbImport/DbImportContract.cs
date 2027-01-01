@@ -86,14 +86,26 @@ internal sealed class ImportFolder : IDisposable
         File.WriteAllText(PathOf(module + ".import.json"), report.ToJson());
     }
 
-    public async Task<int> RunAsync(ImportDatabase database, params string[] arguments)
+    /// <summary>What a person at a terminal types when asked; null, as where there is no terminal.</summary>
+    public string? Typed { get; set; }
+
+    /// <summary>What the command showed a person: the questions and, of <c>db adopt</c>, the statements.</summary>
+    public string Shown { get; private set; } = "";
+
+    public Task<int> RunAsync(ImportDatabase database, params string[] arguments)
+        => CommandAsync(database, ["db", "import", "--connection", "SHOP_DB", "--provider", database.Provider, "--schema", database.Schema, .. database.ExtraArguments, .. arguments]);
+
+    public Task<int> AdoptAsync(ImportDatabase database, params string[] arguments)
+        => CommandAsync(database, ["db", "adopt", "--module", "Shop", "--connection", "SHOP_DB", .. database.ExtraArguments, .. arguments]);
+
+    private async Task<int> CommandAsync(ImportDatabase database, string[] line)
     {
         var writer = new StringWriter();
-        var hosting = new HostingEnvironment { Variable = name => name == "SHOP_DB" ? database.ConnectionString : null, ReadSecret = static _ => null, Prompt = TextWriter.Null };
+        var shown = new StringWriter();
+        var hosting = new HostingEnvironment { Variable = name => name == "SHOP_DB" ? database.ConnectionString : null, ReadSecret = static _ => null, Prompt = shown, Ask = _ => Typed };
         var app = new CliApp(new ProcessRunner(), writer, hosting);
-        string[] line = ["db", "import", "--connection", "SHOP_DB", "--provider", database.Provider, "--schema", database.Schema, .. database.ExtraArguments, .. arguments];
         var exit = await app.RunAsync(line, _root);
-        Output = writer.ToString();
+        (Output, Shown) = (writer.ToString(), shown.ToString());
         return exit;
     }
 
@@ -743,6 +755,39 @@ public abstract class DbImportContract
 
         Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(folder.PathOf("Shop.import.json"))!, "*.sql"));
         Assert.Contains("eolent load add", folder.Output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_description_may_name_a_table_with_its_module_and_another_modules_entry_is_passed_over()
+    {
+        var database = await ShopAsync();
+        using var folder = new ImportFolder();
+        var description = Path.Combine(Path.GetTempPath(), "eolent-describe-" + Guid.NewGuid().ToString("N") + ".json");
+        // Catalog's entries name a table that both have and one that this schema does not have; the plain entry of parties gives way to Shop's.
+        await File.WriteAllTextAsync(description, """
+            { "tables": {
+              "Shop.parties": { "columns": { "kind": { "codes": { "P": "Person" } } } },
+              "parties": { "columns": { "kind": { "codes": { "C": "Plain" } } } },
+              "Catalog.parties": { "columns": { "kind": { "codes": { "C": "Nothing" } } } },
+              "Catalog.no_such_table": { "entity": "Nothing" } } }
+            """);
+        try
+        {
+            Assert.Equal(0, await folder.RunAsync(database, "--module", "Catalog", "--tables", "categories"));
+            await folder.ImportAsync(database, "--tables", "parties", "--describe", description);
+
+            var codes = folder.Report().Table("parties")!.Columns.Single(static c => c.Column == "kind").Codes!;
+            Assert.Contains(codes, static c => c.Name == "Person");
+            Assert.DoesNotContain(codes, static c => c.Name is "Nothing" or "Plain");
+
+            await File.WriteAllTextAsync(description, """{ "tables": { "Shpo.parties": {} } }""");
+            Assert.NotEqual(0, await folder.RunAsync(database, "--module", "Shop", "--tables", "parties", "--describe", description));
+            Assert.Contains("no import/Shpo.import.json", folder.Output, StringComparison.Ordinal);
+        }
+        finally
+        {
+            File.Delete(description);
+        }
     }
 
     [Fact]

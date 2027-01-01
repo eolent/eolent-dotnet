@@ -125,6 +125,7 @@ public abstract partial class LoadContract : IDisposable
         if (files)
         {
             services.AddRecordFiles<Invoice>("sales", static i => i.Id);
+            services.AddRecordFiles<Project>("sales", static p => p.Id);
             services.AddSingleton<IHostEnvironment>(new LoadHostEnvironment());
             services.AddSingleton<ISettingStore, InMemorySettingStore>();
             services.AddEolentSettings();
@@ -146,7 +147,7 @@ public abstract partial class LoadContract : IDisposable
         services.AddEolentAudit();
         services.AddEolentOutbox();
         services.AddEolentLoad();
-        services.AddSalesWriters(updates, resolvesErased);
+        services.AddSalesWriters(updates, deletesInvoices: files, resolvesErased: resolvesErased);
         services.AddSingleton<Switches>();
         configure?.Invoke(services);
         var host = new Host(services.BuildServiceProvider(validateScopes: true), connection);
@@ -319,6 +320,21 @@ public abstract partial class LoadContract : IDisposable
         }
 
         public int Lost { get; private set; }
+
+        // The connection is lost before the database got the commit, so nothing of the transaction stays.
+        public bool BeforeItArrives { get; init; }
+
+        public override ValueTask<InterceptionResult> TransactionCommittingAsync(System.Data.Common.DbTransaction transaction, TransactionEventData eventData, InterceptionResult result, CancellationToken cancellationToken = default)
+        {
+            if (Armed && BeforeItArrives)
+            {
+                Armed = false;
+                Lost++;
+                throw new TimeoutException("the connection was lost before the commit");
+            }
+
+            return ValueTask.FromResult(result);
+        }
 
         public override Task TransactionCommittedAsync(System.Data.Common.DbTransaction transaction, TransactionEndEventData eventData, CancellationToken cancellationToken = default)
         {

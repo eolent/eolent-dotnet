@@ -17,6 +17,9 @@ public sealed class LoadTerminal
     /// <summary>Where the answer goes.</summary>
     public TextWriter Output { get; init; } = Console.Out;
 
+    /// <summary>Where a question goes when the answer is JSON, so that <see cref="Output"/> holds the answer only.</summary>
+    public TextWriter Questions { get; init; } = Console.Error;
+
     /// <summary>Where a confirmation is typed.</summary>
     public TextReader Input { get; init; } = Console.In;
 
@@ -75,7 +78,10 @@ public static class LoadCommandLine
             var (ok, result, text) = await ExecuteAsync(services, command, terminal, cancellationToken).ConfigureAwait(false);
             await terminal.Output.WriteLineAsync(command.AsJson
                 ? JsonSerializer.Serialize(new { command = command.Name, ok, dryRun = command.DryRun, result }, Json)
-                : text.TrimEnd() + (command.DryRun ? "\nDry run: nothing was changed." : string.Empty)).ConfigureAwait(false);
+                : text.TrimEnd() + (!command.DryRun ? string.Empty
+                    // A failed check takes a pass away, dry run or not.
+                    : command.Name == "check" && !ok ? "\nDry run: no report was written, and a pass of an earlier check no longer counts."
+                    : "\nDry run: nothing was changed.")).ConfigureAwait(false);
             return ok ? 0 : 1;
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
@@ -84,7 +90,7 @@ public static class LoadCommandLine
             var error = exception is LoadRefusedException or LoadFailedException or IOException or UnauthorizedAccessException
                 ? exception.Message
                 : "The command stopped: " + LoadStopped.Describe(exception);
-            var trace = !command.Flags.Contains("verbose") ? null : exception is LoadFailedException failed ? failed.Trace : exception.StackTrace;
+            var trace = !command.Flags.Contains("verbose") ? null : exception is LoadFailedException failed ? failed.Trace ?? LoadStopped.Trace(failed.InnerException ?? failed) : LoadStopped.Trace(exception);
             await terminal.Output.WriteLineAsync(command.AsJson
                 ? JsonSerializer.Serialize(new { command = command.Name, ok = false, dryRun = command.DryRun, error, trace }, Json)
                 : "Error: " + error + (trace is null ? string.Empty : "\n" + trace)).ConfigureAwait(false);
@@ -93,16 +99,16 @@ public static class LoadCommandLine
     }
 
     /// <summary>
-    /// What a load program says when it cannot start, before any command runs: the message of the error, which is about the program's settings and registrations, since no old data has been read; where it was
-    /// thrown only with <c>--verbose</c>.
+    /// What a load program says when it cannot start, before any command runs: the message of an error about the program's settings and registrations; of any other, such as one of the database, only its type, the
+    /// database's code and what to do. Where it was thrown only with <c>--verbose</c>, without any message.
     /// </summary>
     public static async Task<int> CouldNotStartAsync(Exception exception, IReadOnlyList<string> args, LoadTerminal? terminal = null)
     {
         ArgumentNullException.ThrowIfNull(exception);
         ArgumentNullException.ThrowIfNull(args);
         terminal ??= new LoadTerminal();
-        var error = "The load program could not start: " + exception.Message;
-        var trace = args.Contains("--verbose") ? exception.ToString() : null;
+        var error = "The load program could not start: " + (LoadStopped.IsOfSetup(exception) ? exception.Message : LoadStopped.Describe(exception));
+        var trace = args.Contains("--verbose") ? LoadStopped.Trace(exception) : null;
         await terminal.Output.WriteLineAsync(args.Contains("--json")
             ? JsonSerializer.Serialize(new { ok = false, error, trace }, Json)
             : "Error: " + error + (trace is null ? "\nWith --verbose the command also says where it happened." : "\n" + trace)).ConfigureAwait(false);
@@ -218,7 +224,7 @@ public static class LoadCommandLine
                         HistoryRetention = command.HistoryRetention,
                         MappingFolder = folder,
                         Confirm = (counts, token) => ConfirmAsync(
-                            terminal, command.Flags.Contains("confirm-changes"), $"The run would overwrite {counts.Overwritten} records that were changed in the application and delete {counts.Deleted}.", token),
+                            terminal, command.AsJson, command.Flags.Contains("confirm-changes"), $"The run would overwrite {counts.Overwritten} records that were changed in the application and delete {counts.Deleted}{counts.Cases()}.", token),
                     },
                     cancellationToken).ConfigureAwait(false);
                 return (true, result, Say(result));
@@ -268,7 +274,7 @@ public static class LoadCommandLine
                         Mapping = mapping,
                         TenantId = tenant,
                         DryRun = command.DryRun,
-                        Confirm = token => ConfirmAsync(terminal, command.Flags.Contains("confirm"), "Closing sets the number series and refuses further runs.", token),
+                        Confirm = token => ConfirmAsync(terminal, command.AsJson, command.Flags.Contains("confirm"), "Closing sets the number series and refuses further runs.", token),
                     },
                     cancellationToken).ConfigureAwait(false);
                 return (true, new { closed = !command.DryRun }, command.DryRun ? "The load can be closed." : "The load is closed.");
@@ -276,20 +282,21 @@ public static class LoadCommandLine
         }
     }
 
-    private static async Task<bool> ConfirmAsync(LoadTerminal terminal, bool given, string what, CancellationToken cancellationToken)
+    private static async Task<bool> ConfirmAsync(LoadTerminal terminal, bool asJson, bool given, string what, CancellationToken cancellationToken)
     {
         if (given)
         {
             return true;
         }
 
+        var asked = asJson ? terminal.Questions : terminal.Output;
         if (!terminal.Interactive)
         {
-            await terminal.Output.WriteLineAsync(what + " There is no terminal to ask at: pass the option that confirms it, and only with the consent of the owner of the data.").ConfigureAwait(false);
+            await asked.WriteLineAsync(what + " There is no terminal to ask at: pass the option that confirms it, and only with the consent of the owner of the data.").ConfigureAwait(false);
             return false;
         }
 
-        await terminal.Output.WriteAsync(what + " Type yes to go on: ").ConfigureAwait(false);
+        await asked.WriteAsync(what + " Type yes to go on: ").ConfigureAwait(false);
         return (await terminal.Input.ReadLineAsync(cancellationToken).ConfigureAwait(false))?.Trim() == "yes";
     }
 
@@ -321,9 +328,19 @@ public static class LoadCommandLine
         Section("Would be rejected", Grouped(plan.Rejected.Select(static r => ($"{r.Entity} {r.Field} {r.Code}", r.LegacyId ?? "a row without a key"))));
         Section("Values that only one record may hold, held more than once", plan.Repeated.GroupBy(static r => $"{r.Entity} {string.Join('+', r.Fields)} {r.Code}", StringComparer.Ordinal).Select(static g =>
             $"  {g.Key}: {g.Count()} values ({string.Join("; ", g.Take(3).Select(static r => string.Join(" = ", r.LegacyIds.Take(4)) + (r.LegacyIds.Count > 4 ? " = ..." : string.Empty) + (r.AlreadyThere ? ", held in the application already" : string.Empty)))}{(g.Count() > 3 ? "; ..." : string.Empty)})"));
+        if (plan.Repeated.Any(static r => !r.AlreadyThere))
+        {
+            lines.Add("A run loads only the first of the old rows that share a value.");
+        }
+
+        if (plan.Repeated.Any(static r => r.AlreadyThere))
+        {
+            lines.Add("Where the application holds a value already, a run refuses every old row with it.");
+        }
+
         if (plan.Repeated.Count > 0)
         {
-            lines.Add("A run refuses all of them but the first. Such rows are not loaded as they are: merge them (a rule in \"merge\", then `duplicates`, then confirm the groups), or map the field so that the values differ.");
+            lines.Add("Refused rows are not loaded as they are: merge old rows that are one thing (a rule in \"merge\", then `duplicates`, then confirm the groups), or map the field so that the values differ.");
         }
 
         Section("Would be marked", plan.Marked.Select(static m => $"  {m.Entity} {m.Field} {m.Code}: {m.Count}"));
@@ -363,6 +380,8 @@ public static class LoadCommandLine
             $"History of {h.Entity} from {h.From}: {h.Read} read, {h.Written} written, {h.Unchanged} unchanged, {h.NotLoaded} of rows not loaded, {h.Deleted} deleted here, {h.Erased} erased, {h.Expired} expired, {h.Rejected} rejected"));
         lines.AddRange(result.Files.Select(static f =>
             $"Files of {f.Entity} from {f.From}: {f.Read} read, {f.Added} added, {f.Unchanged} unchanged, {f.NoFile} without a path, {f.NotLoaded} of rows not loaded, {f.Deleted} deleted here, {f.Erased} erased, {f.Missing} missing, {f.Refused} refused, {f.Rejected} rejected"));
+        lines.AddRange(result.Entries.Where(static e => e.GoneAbsent + e.GoneLeftOut > 0).Select(static e =>
+            $"{e.Entity} from {e.Table}, old records gone: {e.GoneAbsent} whose old row is no longer there, {e.GoneLeftOut} whose old row is left out"));
         lines.AddRange(result.UnconfirmedGroups.Select(static g => $"Not merged, not every row is confirmed: {g.Entity} {g.Group} ({g.Unconfirmed} of {g.Confirmed + g.Unconfirmed})"));
         lines.Add($"Rejected rows: {result.Rejected.Count}; marked: {result.Marked.Count}; listed: {result.Listed.Count}. Run check for the report.");
         return string.Join('\n', lines);

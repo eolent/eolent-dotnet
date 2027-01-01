@@ -41,6 +41,15 @@ public interface IAuditTrail
         => throw new NotSupportedException("This audit trail does not record creates.");
 
     /// <summary>
+    /// Adds the <c>delete</c> entry of a resource; nothing when the entity's manifest turns auditing off. For rows the data layer does not audit by itself: the entry is saved when the unit of work commits,
+    /// together with the removal.
+    /// </summary>
+    /// <exception cref="ArgumentException">The module or entity is not declared.</exception>
+    /// <exception cref="Tenants.TenantRequiredException">The entity is tenant-scoped and no tenant is established.</exception>
+    void RecordDelete(string moduleName, string entity, string resourceId)
+        => throw new NotSupportedException("This audit trail does not record deletes.");
+
+    /// <summary>
     /// Adds the one entry of an import of <paramref name="count"/> records of the entity (<c>kind</c> <c>action</c>, <c>action</c> <c>import</c>, no resource id; spec/import.md section 6); nothing when the entity's
     /// manifest turns auditing off. The entry is saved when the unit of work commits.
     /// </summary>
@@ -118,6 +127,15 @@ public sealed class AuditTrail : IAuditTrail
     }
 
     /// <inheritdoc />
+    public void RecordDelete(string moduleName, string entity, string resourceId)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(moduleName);
+        ArgumentException.ThrowIfNullOrEmpty(entity);
+        ArgumentException.ThrowIfNullOrEmpty(resourceId);
+        Add(moduleName, entity, resourceId, AuditKind.Delete, [], null);
+    }
+
+    /// <inheritdoc />
     public void RecordLoad(string moduleName, string entity, int count)
     {
         ArgumentException.ThrowIfNullOrEmpty(moduleName);
@@ -183,6 +201,6 @@ public sealed class AuditTrail : IAuditTrail
         var manifest = _catalog.Find(moduleName) ?? throw new ArgumentException($"The module \"{moduleName}\" is not installed.", nameof(moduleName));
         var declared = manifest.Entities.FirstOrDefault(e => e.Name == entity) ?? throw new ArgumentException($"The module \"{moduleName}\" declares no entity \"{entity}\".", nameof(entity));
         return !declared.Auditing ? (null, null)
-            : (Manifests.ManifestNaming.PascalModule(manifest.Name) + "." + entity, declared.Tenancy != Manifests.Tenancy.None ? _tenant.RequireTenantId() : (Guid?)null);
+            : (Manifests.ManifestNaming.PascalModule(manifest.Name) + "." + entity, declared.Tenancy != Manifests.Tenancy.None ? _tenant.RequireTenantId() : null);
     }
 }

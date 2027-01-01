@@ -43,7 +43,7 @@ public sealed class LoadPlanRequest
 /// <summary>What one entry would read.</summary>
 public sealed record LoadPlanEntry(string Entity, string Table, int Read, int LeftOut, int Merged, int Rejected)
 {
-    /// <summary>How many of the rejected rows are rejected only because a row that they refer to is.</summary>
+    /// <summary>How many of the rejected rows are rejected only because a row that they refer to is. A reference to a row of the same entity that comes further down in the old data is not counted: that row has not been judged yet.</summary>
     public int ForReferred { get; init; }
 }
 
@@ -161,11 +161,25 @@ public static partial class LoadRunner
                 var here = there[entity] = [];
                 var made = records[entity] = [];
                 refusedRows[entity] = [];
-                await foreach (var row in db.Set<LoadMapRow>().AsNoTracking().Where(r => r.Entity == entity).Select(static r => new { r.LegacyId, r.NewId }).AsAsyncEnumerable().WithCancellation(cancellationToken).ConfigureAwait(false))
+                // Page by page: a context that retries holds a whole answer in memory.
+                var after = string.Empty;
+                while (true)
                 {
-                    var old = LegacyIds.Short(row.LegacyId);
-                    here.Add(old);
-                    made[old] = row.NewId;
+                    var page = await db.Set<LoadMapRow>().AsNoTracking().Where(r => r.Entity == entity && r.LegacyKey.CompareTo(after) > 0)
+                        .OrderBy(static r => r.LegacyKey).Take(Page).Select(static r => new { r.LegacyKey, r.LegacyId, r.NewId }).ToListAsync(cancellationToken).ConfigureAwait(false);
+                    foreach (var row in page)
+                    {
+                        var old = LegacyIds.Short(row.LegacyId);
+                        here.Add(old);
+                        made[old] = row.NewId;
+                    }
+
+                    if (page.Count < Page)
+                    {
+                        break;
+                    }
+
+                    after = page[^1].LegacyKey;
                 }
             }
 
@@ -214,7 +228,8 @@ public static partial class LoadRunner
                         }
 
                         var later = new List<(string Field, string Entity, UInt128 Row)>();
-                        var onlyBehind = false;
+                        // Behind: a reference to a row that is refused. Other: a cause that the row has by itself.
+                        var (behindRow, otherCause) = (false, row.Rejection is not null);
                         var values = unique.Values(row, (field, target) =>
                         {
                             var entity = field.Target!.Entity;
@@ -234,12 +249,16 @@ public static partial class LoadRunner
                                 }
                                 else
                                 {
-                                    onlyBehind |= row.Rejection is null && refusedRows[entity].Contains(wanted);
+                                    var refusedOne = refusedRows[entity].Contains(wanted);
+                                    behindRow |= refusedOne;
+                                    otherCause |= !refusedOne;
                                     row.Rejection ??= new LoadRowException(LoadRowException.UnknownValue, field.Name);
                                 }
                             }
                         }
 
+                        // Only because of that row: nothing else would refuse this one.
+                        var onlyBehind = behindRow && !otherCause && Try(entry, row) is null && !unique.Taken(values, row.LegacyId!);
                         row.Rejection ??= Try(entry, row);
                         if (row.Rejection is null && row.LegacyId is { } claiming && unique.Claim(values, claiming) is { } taken)
                         {

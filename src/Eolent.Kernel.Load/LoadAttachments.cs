@@ -300,14 +300,33 @@ public static partial class LoadRunner
                     return;
                 }
 
+                // A file that cannot be opened or read, such as one another program holds, is refused like any other.
+                FileStream content;
+                string checksum;
                 try
                 {
-                    var content = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true);
+                    content = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true);
+                    try
+                    {
+                        checksum = Convert.ToHexStringLower(await SHA256.HashDataAsync(content, cancellationToken).ConfigureAwait(false));
+                        content.Position = 0;
+                    }
+                    catch
+                    {
+                        await content.DisposeAsync().ConfigureAwait(false);
+                        throw;
+                    }
+                }
+                catch (Exception failure) when (failure is IOException or UnauthorizedAccessException)
+                {
+                    Refuse();
+                    return;
+                }
+
+                try
+                {
                     await using (content.ConfigureAwait(false))
                     {
-                        var checksum = Convert.ToHexStringLower(await SHA256.HashDataAsync(content, cancellationToken).ConfigureAwait(false));
-                        content.Position = 0;
-
                         // The same path with the same content on the same record, also one that a person removed since.
                         var known = LegacyIds.Sha256(map.NewId.ToString("D") + "\n" + path + "\n" + checksum);
                         var carried = "file:" + entity;
@@ -327,7 +346,7 @@ public static partial class LoadRunner
                                 {
                                     content.Position = 0;
                                     var added = await scope.ServiceProvider.GetRequiredService<ILoadFiles>().AddAsync(entity, map.NewId, name, content, token).ConfigureAwait(false);
-                                    db.Set<LoadMapRow>().Add(new LoadMapRow { Entity = carried, LegacyKey = known, LegacyId = request.Mapping.Source + ":" + part.Mapping.From + ":" + known, NewId = added, State = "file" });
+                                    db.Set<LoadMapRow>().Add(new LoadMapRow { Entity = carried, LegacyKey = known, LegacyId = request.Mapping.Source + ":" + part.Mapping.From + ":" + known, NewId = map.NewId, State = "file" });
                                     await unit.CommitAsync(token).ConfigureAwait(false);
                                     return true;
                                 },

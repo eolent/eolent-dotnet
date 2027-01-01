@@ -137,6 +137,7 @@ public sealed class CliTests : IDisposable
     public async Task Module_add_creates_the_module_and_wires_the_host()
     {
         var host = MakeApplication();
+        MarkRestored(host);
         var exit = await RunAsync("module", "add", "Billing", "--entity", "Invoice", "--plural", "Invoices");
         Assert.Equal(0, exit);
         var command = Assert.Single(_runner.Commands);
@@ -188,7 +189,7 @@ public sealed class CliTests : IDisposable
     [Fact]
     public async Task Module_add_with_fields_gives_the_first_entity_its_fields_and_a_second_run_changes_nothing()
     {
-        MakeApplication();
+        MarkRestored(MakeApplication());
         string[] words = ["module", "add", "Billing", "--entity", "Invoice", "--plural", "Invoices", "--field", "number:string:required:20", "--field", "total:decimal:required:precision=12,2", "--field", "paid:bool"];
         Assert.Equal(0, await RunAsync(words));
         Assert.Equal("dotnet new eolent-module -n Billing --entity Invoice --plural Invoices --prefix Acme --external true", Assert.Single(_runner.Commands));
@@ -298,7 +299,9 @@ public sealed class CliTests : IDisposable
         Assert.Equal(0, await RunAsync("module", "add", "Reports", "--entity", "Report", "--dry-run", "--json"));
         using var dry = JsonDocument.Parse(_output.ToString());
         // The first entity is written by the generator, which this command does not build or test: the test of the module is the first thing to run.
-        Assert.Equal(4, dry.RootElement.GetProperty("next").GetArrayLength());
+        // And that the paths of installed add-ons were not checked: the host here was never restored.
+        Assert.Contains(dry.RootElement.GetProperty("next").EnumerateArray(), static n => n.GetString()!.Contains("a dry run restores nothing", StringComparison.Ordinal));
+        Assert.Equal(5, dry.RootElement.GetProperty("next").GetArrayLength());
         _output.GetStringBuilder().Clear();
         _runner.Fail = (1, "No templates found");
         Assert.Equal(1, await RunAsync("module", "add", "Sales", "--entity", "Order", "--json"));
@@ -309,7 +312,7 @@ public sealed class CliTests : IDisposable
     [Fact]
     public async Task A_module_name_with_a_capital_inside_is_refused_at_once_and_says_what_to_do()
     {
-        MakeApplication();
+        MarkRestored(MakeApplication());
         var before = _runner.Commands.Count;
         Assert.Equal(2, await RunAsync("module", "add", "ContractRegister", "--entity", "Contract", "--json"));
         using var report = JsonDocument.Parse(_output.ToString());
@@ -442,7 +445,7 @@ public sealed class CliTests : IDisposable
     [Fact]
     public async Task A_failing_command_is_reported_with_its_output_and_a_hint()
     {
-        MakeApplication();
+        MarkRestored(MakeApplication());
         _runner.Fail = (1, "No templates found");
         var exit = await RunAsync("module", "add", "Billing", "--entity", "Invoice", "--json");
         Assert.Equal(1, exit);
@@ -743,6 +746,38 @@ public sealed class CliTests : IDisposable
     }
 
     [Fact]
+    public async Task The_first_module_of_a_host_with_its_own_tokens_maps_the_access_endpoint_once()
+    {
+        var host = MakeApplication();
+        var program = Path.Combine(host, "Program.cs");
+        File.WriteAllText(program, "builder.AddEolentOwnTokens(options => options.Issuer = \"Acme\");\nbuilder.AddEolent(modules =>\n{\n    // Your modules go here\n});\n// Your modules' operations go here\n");
+        var api = Path.Combine(_root, "src", "Acme.Billing", "Acme.Billing.Api");
+        Directory.CreateDirectory(api);
+        var manifest = Path.Combine(api, "module.json");
+        File.WriteAllText(manifest, "{\n  \"name\": \"billing\",\n  \"operations\": []\n}\n");
+
+        Assert.True(await RunAsync("module", "add", "Billing", "--entity", "Invoice") == 0, _output.ToString());
+        Assert.Equal(0, await RunAsync("module", "add", "Billing", "--entity", "Invoice"));
+
+        Assert.Equal(1, File.ReadAllText(program).Split("app.MapEolentAccess(\"billing\");").Length - 1);
+        Assert.Equal(1, File.ReadAllText(manifest).Split("billingMeAccessGet").Length - 1);
+    }
+
+    [Fact]
+    public async Task An_access_endpoint_that_the_host_maps_in_another_file_is_not_mapped_again()
+    {
+        var host = MakeApplication();
+        var program = Path.Combine(host, "Program.cs");
+        File.WriteAllText(program, "builder.AddEolentOwnTokens(options => options.Issuer = \"Acme\");\nbuilder.AddEolent(modules =>\n{\n    // Your modules go here\n});\n// Your modules' operations go here\n");
+        Directory.CreateDirectory(Path.Combine(host, "Endpoints"));
+        File.WriteAllText(Path.Combine(host, "Endpoints", "SignIn.cs"), "endpoints.MapEolentAccess(\"shop\");\n");
+
+        Assert.True(await RunAsync("module", "add", "Billing", "--entity", "Invoice") == 0, _output.ToString());
+
+        Assert.DoesNotContain("MapEolentAccess", File.ReadAllText(program), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task New_with_web_also_creates_the_web_project_and_says_what_to_do_next()
     {
         Assert.Equal(0, await RunAsync("new", "Acme", "--web"));
@@ -855,6 +890,13 @@ public sealed class CliTests : IDisposable
         _runner.Commands.Clear();
         Assert.Equal(0, await RunAsync("migrations", "add", "Initial", "--provider", "sqlserver"));
         Assert.Empty(_runner.Commands);
+    }
+
+    // A host whose restore is current, so that no command restores it first.
+    private static void MarkRestored(string host)
+    {
+        Directory.CreateDirectory(Path.Combine(host, "obj"));
+        File.WriteAllText(Path.Combine(host, "obj", "project.assets.json"), "{}");
     }
 
     [Fact]
