@@ -64,6 +64,30 @@ public sealed class DbImportPlannerTests
     }
 
     [Fact]
+    public void A_list_is_sorted_by_the_dates_and_amounts_that_every_record_has()
+    {
+        var schema = new DbSchema { Kind = DbKind.PostgreSql, ServerVersion = "18", MajorVersion = 18, Schema = "shop" };
+        schema.Tables.Add(Table("orders", ("id", "int4", false, null), ("name", "varchar", false, 100), ("due_on", "date", false, null), ("total", "numeric", false, null),
+            ("discount", "numeric", true, null), ("created_at", "timestamptz", false, null)));
+
+        var report = ImportPlanner.Plan(new PlanInput("Sales", schema, null, null, null, new Dictionary<string, EarlierTable>(StringComparer.Ordinal)));
+
+        Assert.Equal(["name", "dueOn", "total", "createdAt"], report.Entities.Single().SortBy);
+    }
+
+    [Fact]
+    public void A_module_with_nothing_to_generate_says_which_tables_another_one_holds()
+    {
+        var schema = new DbSchema { Kind = DbKind.PostgreSql, ServerVersion = "18", MajorVersion = 18, Schema = "shop" };
+        schema.Tables.Add(Table("orders", ("id", "int4", false, null), ("name", "varchar", false, 100)));
+        var earlier = new Dictionary<string, EarlierTable>(StringComparer.Ordinal) { ["orders"] = new EarlierTable("Sales", "Order", "id") };
+
+        var report = ImportPlanner.Plan(new PlanInput("Stock", schema, null, null, null, earlier));
+
+        Assert.Contains(ImportModel.Open(report), static line => line.Contains("the module Sales already holds orders", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void A_list_by_a_reference_to_a_table_without_an_entity_is_a_problem_of_the_report()
     {
         var customers = Table("customers", ("id", "int4", false, null), ("name", "varchar", false, 100));

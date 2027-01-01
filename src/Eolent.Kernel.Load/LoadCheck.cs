@@ -236,6 +236,14 @@ public static partial class LoadRunner
         var apart = (await lookup.Set<LoadMapRow>().AsNoTracking().Where(r => r.Entity == check.Target.Entity && r.State == "merged").Select(static r => r.LegacyId)
             .ToListAsync(cancellationToken).ConfigureAwait(false)).ToHashSet(StringComparer.Ordinal);
         var merged = new Dictionary<string, decimal>(comparer);
+        // The check reads the table, not the query of an entry (spec/load.md section 12.2), and the key of such an entry may name columns that only its query has. The key only orders the rows and finds the merged ones,
+        // so without merged amounts to set apart it is not read.
+        // A sum with merged rows still reads it: there a key that only the query has stops the check, which the error names.
+        if (entries[0].Mapping.Query is not null && (check.Kind != "sum" || apart.Count == 0))
+        {
+            key = [];
+        }
+
         List<string> names = [.. key, .. check.Columns.Concat(new[] { column, check.Only?.Column }.OfType<string>()).Select(n => n.StartsWith(check.Table + ".", StringComparison.Ordinal) ? n[(check.Table.Length + 1)..] : n)];
         bool Secret(string name) => LoadPlan.IsSecretName(name) || mapping.SecretColumns.Contains(check.Table + "." + name, StringComparer.Ordinal);
         if (names.Any(Secret))
@@ -244,7 +252,7 @@ public static partial class LoadRunner
         }
 
         var read = new LoadRead { From = check.Table, Columns = [.. names.Select(static n => new LoadColumn(null, n))], KeyLength = key.Count, IsSecret = Secret };
-        await foreach (var row in snapshot.ReadAsync(read, cancellationToken).ConfigureAwait(false))
+        await foreach (var row in CheckedAsync(snapshot, read, check, cancellationToken).ConfigureAwait(false))
         {
             object? Old(string name) => row[names.IndexOf(name.StartsWith(check.Table + ".", StringComparison.Ordinal) ? name[(check.Table.Length + 1)..] : name, key.Count)];
             if (check.Only is { } only && !LoadValues.Holds([only], Old))
@@ -314,6 +322,28 @@ public static partial class LoadRunner
         }
 
         return ([.. groups.Select(g => (g, old.GetValueOrDefault(g), now.GetValueOrDefault(g), merged.GetValueOrDefault(g)))], others);
+    }
+
+    // The database says only a code: which check was being read is said with it.
+    private static async IAsyncEnumerable<object?[]> CheckedAsync(ILoadSnapshot snapshot, LoadRead read, MappingCheck check, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        await using var rows = snapshot.ReadAsync(read, cancellationToken).GetAsyncEnumerator(cancellationToken);
+        while (true)
+        {
+            try
+            {
+                if (!await rows.MoveNextAsync().ConfigureAwait(false))
+                {
+                    yield break;
+                }
+            }
+            catch (LoadFailedException failed)
+            {
+                throw new LoadFailedException($"The check \"{check.Id}\", which reads the table \"{check.Table}\" (not the query of an entry): {failed.Message}") { Trace = failed.Trace };
+            }
+
+            yield return rows.Current;
+        }
     }
 
     private const string Unreadable = "(unreadable values)";

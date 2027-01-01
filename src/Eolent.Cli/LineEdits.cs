@@ -76,6 +76,8 @@ internal static class LineEdits
         if (text.Contains(plain, StringComparison.Ordinal))
         {
             // A service with a loading operation makes the record in AddAsync, which the create and the load share: a load saves no lines with it.
+            // A second CreateAsync comes below: a reference by the name alone would be ambiguous (CS0419), and the build treats that as an error.
+            text = text.Replace("<see cref=\"CreateAsync\"/>", $"<see cref=\"CreateAsync(Create{p}, CancellationToken)\"/>", StringComparison.Ordinal);
             create = plain;
             modifier = string.Empty;
             text = Within(text, create, "return AddAsync(request, null, cancellationToken);", "return AddAsync(request, null, beforeSave, cancellationToken);", byHand);

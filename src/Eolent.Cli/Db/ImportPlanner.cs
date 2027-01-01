@@ -358,12 +358,15 @@ internal static class ImportPlanner
         }
     }
 
-    private static string Evidence(DbSchema schema, string root, IEnumerable<string> children)
+    // The codes of the root that tell one of the other tables from the rest: all its rows have one value, and the tables do not all have that one.
+    private static string Evidence(DbSchema schema, string root, List<string> children, string own)
     {
-        var lines = schema.SharedKeys.Where(s => children.Contains(s.Child))
-            .SelectMany(s => s.SeenWith.Where(c => c.Value.Count > 0).Select(c => $"{s.Child} has rows where {root}.{c.Key} is {string.Join(", ", c.Value.Keys)}"))
+        var keys = schema.SharedKeys.Where(s => children.Contains(s.Child)).ToList();
+        bool Tells(string column) => keys.Where(s => s.SeenWith.ContainsKey(column)).SelectMany(s => s.SeenWith[column].Keys).Distinct(StringComparer.Ordinal).Skip(1).Any();
+        var lines = keys.Where(s => s.Child != own)
+            .SelectMany(s => s.SeenWith.Where(c => c.Value.Count == 1 && Tells(c.Key)).Select(c => $"{s.Child} has rows where {root}.{c.Key} is {c.Value.Keys.First()}"))
             .Order(StringComparer.Ordinal).ToList();
-        return lines.Count == 0 ? "" : " (" + string.Join("; ", lines) + ")";
+        return string.Join("; ", lines);
     }
 
     private static ReportPart Part(DbSchema schema, DbTable root, string table)
@@ -676,12 +679,13 @@ internal static class ImportPlanner
     private static List<string>? PickList(List<string>? previous, List<string>? auto, List<string>? now)
         => previous is null || (auto is not null && previous.SequenceEqual(auto, StringComparer.Ordinal)) ? now : previous;
 
-    // What the lists sort and filter by until the owner says otherwise: what a row is named by and when it was made; the references and the codes.
+    // What the lists sort and filter by until the owner says otherwise: what a row is named by, the dates and amounts it always has and when it was made; the references and the codes.
     private static (List<string> SortBy, List<string> FilterBy) Lists(ImportReport report, ReportEntity entity)
     {
         var required = entity.RequiredParts.Prepend(entity.Root).SelectMany(t => report.Table(t)?.Columns ?? []).ToList();
         var all = required.Concat(entity.OptionalParts.SelectMany(p => report.Table(p.Table)?.Columns ?? [])).ToList();
         List<string> sort = [.. required.Where(c => !c.Nullable && c.Use is "field" or "readOnly" && c.Property == entity.DisplayField && c.Codes is null).Select(static c => c.Property!)];
+        sort.AddRange(required.Where(static c => c is { Nullable: false, Property: not null, Codes: null, Timestamp: null, Use: "field" or "readOnly", Type: "date" or "datetime" or "decimal" }).Select(static c => c.Property!));
         if (required.Exists(c => !c.Nullable && c.Timestamp is { As: "createdAt" }))
         {
             sort.Add("createdAt");
@@ -1103,7 +1107,10 @@ internal static class ImportPlanner
 
         foreach (var root in report.Usable().GroupBy(e => e.Root).Where(g => g.Any(e => e.RootOnly)))
         {
-            if (input.Schema.RowsWithoutPart.TryGetValue(root.Key, out var count))
+            // "No row without a part" counts every part of the database. With a part that is not imported, rows that have only that one are in no entity over a part, so it is not said then: the screens keep the section
+            // of the entity over the root for them.
+            if (input.Schema.RowsWithoutPart.TryGetValue(root.Key, out var count)
+                && (count > 0 || input.Schema.SharedKeys.Where(s => s.Parent == root.Key).All(s => report.Table(s.Child)?.Decision == "import")))
             {
                 report.Table(root.Key)!.RowsWithoutPart = count;
             }
@@ -1339,17 +1346,24 @@ internal static class ImportPlanner
             : property;
     }
 
-    // The note is Eolent's own question about a record over several tables, asked while it is open.
+    // The note is Eolent's own question about a record over several tables, asked while it is open and only where a code of the root suggests it.
     private static void Notes(ImportReport report, DbSchema schema)
     {
         foreach (var entity in report.Entities.Where(e => !e.RootOnly))
         {
             var siblings = report.Entities.Where(e => !e.RootOnly && e.Root == entity.Root && e.RequiredParts.Count > 0).ToList();
-            entity.Note = entity.OptionalParts.Count > 0
-                ? entity.OptionalParts.TrueForAll(p => p.ChosenBy is not null && p.Value is not null) ? null : "confirm which value chooses each optional part"
-                : entity.RequiredParts.Count > 0 && siblings.Count > 1 && siblings.TrueForAll(e => e.OptionalParts.Count == 0)
-                    ? "is another table of this record a part of this entity, chosen by a value of the root? Then move it to optionalParts and remove its own entity" + Evidence(schema, entity.Root, siblings.Select(e => e.RequiredParts[^1]))
-                    : null;
+            if (entity.OptionalParts.Count > 0)
+            {
+                entity.Note = entity.OptionalParts.TrueForAll(p => p.ChosenBy is not null && p.Value is not null) ? null : "confirm which value chooses each optional part";
+                continue;
+            }
+
+            var evidence = entity.RequiredParts.Count > 0 && siblings.Count > 1 && siblings.TrueForAll(e => e.OptionalParts.Count == 0)
+                ? Evidence(schema, entity.Root, [.. siblings.Select(e => e.RequiredParts[^1])], entity.RequiredParts[^1])
+                : "";
+            entity.Note = evidence.Length > 0
+                ? $"is another table of this record a part of this entity, chosen by a value of the root? Then move it to optionalParts and remove its own entity ({evidence})"
+                : null;
         }
     }
 

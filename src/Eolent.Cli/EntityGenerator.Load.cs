@@ -138,7 +138,7 @@ internal static partial class EntityGenerator
                 }
 
                 /// <summary>
-                /// The loading operation of a @Entity@ (spec/load.md section 5): the create of a record of an old system, by the same path as <see cref="CreateAsync"/>. A broken rule of <see cref="@Entity@BusinessRules"/>
+                /// The loading operation of a @Entity@ (spec/load.md section 5): the create of a record of an old system, by the same path as <see cref="CreateAsync(Create@Entity@, CancellationToken)"/>. A broken rule of <see cref="@Entity@BusinessRules"/>
                 /// is given to <paramref name="mark"/> and the record is written as it is. Only a load calls it.
                 /// </summary>
                 public Task<@Entity@> LoadAsync(Load@Entity@ request, string legacyId, Action<string, string?> mark, CancellationToken cancellationToken)
