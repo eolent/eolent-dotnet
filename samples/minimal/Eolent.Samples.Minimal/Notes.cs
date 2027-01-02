@@ -353,7 +353,18 @@ namespace Eolent.Samples.Minimal
                 throw new EolentValidationException([ValidationItem.InvalidParameter("cursor")]);
             }
 
-            var rows = await Order.Apply(notes, sort.Property, !sort.Descending, position?[0], after).Take(request.Limit + 1).ToListAsync(cancellation).ConfigureAwait(false);
+            IQueryable<Note> ordered;
+            try
+            {
+                ordered = Order.Apply(notes, sort.Property, !sort.Descending, position?[0], after);
+            }
+            catch (FormatException)
+            {
+                // The position is not one that KeyOf wrote.
+                throw new EolentValidationException([ValidationItem.InvalidParameter("cursor")]);
+            }
+
+            var rows = await ordered.Take(request.Limit + 1).ToListAsync(cancellation).ConfigureAwait(false);
             var page = rows.Take(request.Limit).ToList();
             string? next = null;
             if (rows.Count > request.Limit)

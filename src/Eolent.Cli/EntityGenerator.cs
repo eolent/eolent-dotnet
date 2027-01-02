@@ -580,6 +580,13 @@ internal static partial class EntityGenerator
                 case FieldType.Decimal:
                     create.Append(CultureInfo.InvariantCulture, $"        RuleFor(static e => e.{f.Name}){(f.Required ? ".NotNull()" : string.Empty)}.Must(static v => v is null || Math.Abs(v.Value) < {f.Name}Max);\n");
                     update.Append(CultureInfo.InvariantCulture, $"        RuleFor(static e => e.{f.Name}).Must(static v => v is null || Math.Abs(v.Value) < Create@Entity@Validator.{f.Name}Max);\n");
+
+                    // A column keeps only its scale: more decimals would be rounded on the way in, and the answer would show a value that is not stored.
+                    foreach (var rules in new[] { create, update })
+                    {
+                        rules.Append(CultureInfo.InvariantCulture, $"        RuleFor(static e => e.{f.Name}).Must(static v => v is null || decimal.Round(v.Value, {f.Scale.ToString(CultureInfo.InvariantCulture)}) == v.Value);\n");
+                    }
+
                     break;
                 case FieldType.Guid when f.Required:
                     create.Append(CultureInfo.InvariantCulture, $"        RuleFor(static e => e.{f.Name}).NotNull().NotEqual(Guid.Empty);\n");

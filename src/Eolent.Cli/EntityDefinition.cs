@@ -289,7 +289,7 @@ internal sealed partial record EntityDefinition(string Name, string Plural, IRea
     }
 
     /// <summary>
-    /// Whether a list is sorted by the field without being asked (the field that names a row): every row has a value of it, and a value is short enough to be a position in a cursor. A field that may be empty is sorted by only when
+    /// Whether a list is sorted by the field without being asked (the field that names a row), which is not whether it can be sorted by at all: the field is required, so every row has a value of it, and a value is short enough to be a position in a cursor. A field that may be empty is sorted by only when
     /// <c>sortable</c> asks for it; its empty values come last.
     /// </summary>
     public static bool CanSort(EntityField field)
