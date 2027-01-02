@@ -1,7 +1,7 @@
 {
   "manifestVersion": "0.2",
   "name": "deals",
-  "version": "0.2.0-alpha.20",
+  "version": "0.2.0-alpha.21",
   "displayName": "Deals",
   "description": "The conformance sample's entity of the warnings category (hub spec/warnings.md): a deal with rules that a person may confirm.",
   "permissions": [

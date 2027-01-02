@@ -1,7 +1,7 @@
 {
   "manifestVersion": "0.2",
   "name": "sales",
-  "version": "0.2.0-alpha.20",
+  "version": "0.2.0-alpha.21",
   "displayName": "Sales",
   "description": "The conformance sample's entities of the lines category (hub spec/lines.md): an order with soft delete and a number, a quote deleted for good and a visit that belongs to a person, each with lines.",
   "permissions": [

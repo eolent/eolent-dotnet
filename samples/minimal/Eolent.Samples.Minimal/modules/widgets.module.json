@@ -1,17 +1,17 @@
 {
   "manifestVersion": "0.2",
   "name": "widgets",
-  "version": "0.2.0-alpha.20",
+  "version": "0.2.0-alpha.21",
   "displayName": "Widgets",
   "description": "The sample module: one tenant-scoped entity with create, read, list and update.",
   "dependencies": [
     {
       "name": "files",
-      "versionRange": ">=0.2.0-alpha.20"
+      "versionRange": ">=0.2.0-alpha.21"
     },
     {
       "name": "localization",
-      "versionRange": ">=0.2.0-alpha.20"
+      "versionRange": ">=0.2.0-alpha.21"
     }
   ],
   "permissions": [
