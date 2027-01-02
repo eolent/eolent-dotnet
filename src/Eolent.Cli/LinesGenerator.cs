@@ -209,8 +209,6 @@ internal static partial class LinesGenerator
 
         var consts = rules[start..middle].TrimEnd('\n');
         var body = end < bodyStart ? string.Empty : rules[bodyStart..end];
-        // A column keeps only its scale: more decimals would be rounded on the way in, and the amounts would not be those of the stored values.
-        var scales = Join(s.Client.Where(static f => f.Type == FieldType.Decimal).Select(static f => $"        RuleFor(static e => e.{f.Name}).Must(static v => v is null || decimal.Round(v.Value, {f.Scale.ToString(CultureInfo.InvariantCulture)}) == v.Value);"));
         var parameters = Join(s.Client.Select(f => $"{Optional(f)} {f.Name}").Prepend("string? Id"), ", ");
         var docs = Join(s.Client.Select(static f => $"/// <param name=\"{f.Name}\">The {f.Wire}.</param>").Prepend("/// <param name=\"Id\">The id of the line of the record that this is; none for a new line.</param>"));
         var usings = Join(rules.Split('\n').TakeWhile(static l => l.Length > 0).Where(static l => l.StartsWith("using ", StringComparison.Ordinal)));
@@ -231,7 +229,7 @@ internal static partial class LinesGenerator
                 /// <summary>Creates the validator.</summary>
                 public {{s.Child}}Validator()
                 {
-            {{Join(new[] { body, scales }.Where(static t => t.Length > 0))}}
+            {{body}}
                 }
             }
 
