@@ -503,7 +503,7 @@ public sealed class EntityAddTests : IDisposable
     [Fact]
     public async Task The_screens_of_a_json_field_need_a_web_version_that_knows_it()
     {
-        File.WriteAllText(Path.Combine(_root, "Directory.Packages.props"), "<Project><PropertyGroup><EolentVersion>0.2.0-alpha.20</EolentVersion></PropertyGroup></Project>");
+        File.WriteAllText(Path.Combine(_root, "Directory.Packages.props"), "<Project><PropertyGroup><EolentVersion>0.2.0-alpha.21</EolentVersion></PropertyGroup></Project>");
         Directory.CreateDirectory(Path.Combine(_root, "web", "src", "modules"));
         File.WriteAllText(Path.Combine(_root, "web", "package.json"), "{}");
         File.WriteAllText(Path.Combine(_root, "web", "src", "modules", "index.ts"), string.Empty);

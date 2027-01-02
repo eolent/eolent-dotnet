@@ -4,6 +4,16 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ## Unreleased
 
+## 0.2.0-alpha.21 (load tool, database import, records with lines, history, several records at once, warnings, JSON fields, languages, public pictures, queued jobs, Kafka and MongoDB)
+
+Released with eolent-react and eolent-kotlin at the same version.
+
+**Upgrade from `0.2.0-alpha.20`:**
+- Change `EolentVersion` in `Directory.Packages.props` and the version in `.mcp.json` (and `eolentVersion` in `eolent.json`) to `0.2.0-alpha.21`. Restore, and commit the `packages.lock.json` files it changes.
+- **An application with the audit module adds a migration** (`eolent migrations add AuditParent`): the audit log has two new columns, `ParentType` and `ParentId`.
+- A web project: `npx --yes --package @eolent/web@0.2.0-alpha.21 eolent-web upgrade --web web --eolent-version 0.2.0-alpha.21`.
+- New applications: `dotnet new install Eolent.Templates@0.2.0-alpha.21`.
+
 - **A field can name an add-on's record: `ref=Parties.Company`, `ref=Invoicing.Product`** (`entity add`, also for the lines of a record). The lists and record pages show its name where they showed the id, and the forms choose it with a picker. The backend keeps a plain guid as before. With `--ui` the host registers the add-on and the web project has `@eolent/web` `0.2.0-alpha.21` or later. **Upgrade:** for a field made before as a plain `guid`, add `"reference": "Company"` to the field in the entity's definition (`entities/<Entity>.json`), describe it under `references` as a new entity with `ref=` writes it, and write the screens again.
 - **Fixed: writing a record's page again for its lines stopped on a failing test of the module**, so that code a person had added since, such as a number from a series that those tests do not create, kept the page from being written. A repeat that changes nothing of the backend now writes the screens first and runs the tests after them; a failing test still fails the command.
 - **`load check` compares the values of the entities that no check names.** Until now such an entity, typically one of an add-on, was compared by its rows and the sums of its plain amounts. Now each old row is also compared with its record, value by value (`values:<Module.Entity>.<field>`), and what a module keeps in other tables by number and sums, where the module declares how to read it (`LoadWriter.Stored`, `LoadWriter.Parts`). A text that the module stores in another form, such as a number without its punctuation, is compared in that form (`LoadWriter.AsStored`). The report says which fields were not compared. A check that passed before can fail now: look at the records listed with `value-differs`. `LoadReportNotCompared` has two more members, `Values` and `Uncompared`, also in `report.json`.
@@ -112,6 +122,9 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 - **`eolent db import`: corrections of the scripts.** The rollback and the adoption no longer take an index for their own by its name alone, and a SQL Server step that fails in its transaction resets `XACT_ABORT`. Run the import again to write the scripts anew.
 - **`eolent db import`: corrections of the report.** A reference to a table of an earlier module names the entity over every row of it, not a part's; a table made an optional part by `--describe` stays with an entity; a table left out keeps the owner's answers; tables whose keys refer to each other are reported; changing the use of a key, or making a computed column writable, stops the import with its name; and PostgreSQL row-level security that hides rows from the reading user is reported. A table that an earlier module lists but holds in no entity is no longer said to be imported by it; the reason says so and what to do.
 - **`eolent db import`: the adoption and rollback scripts.** `eolent_id` added without blocking the other application (column, default, fill in batches, unique index; the identifiers are random, `gen_random_uuid()` and `NEWID()`, so nobody can guess them), `eolent_version` on SQL Server as a separate maintenance-window script; repeatable after a stop at any statement; Added columns are marked, so the rollback works also after the report is lost, and a column of somebody else is never removed. The command writes the scripts and runs none of them.
+- **Fixed: the pinned holidays have 2028.** The copy of the hub's `holidays.json` now covers the next year again (the check that it covers the current and the next year failed from 1 January 2027).
+- **A tested example of calling another system around a save** (docs): the guide's sketch is now complete code that is compiled and tested on both databases. It also corrects the guide: a `5xx` answer does not prove that nothing happened at the other side.
+- **Conformance pins:** the hub pin (`build/hub-ref.txt`) and the eolent-react pin (`build/react-ref.txt`) moved to the current heads.
 
 ## 0.2.0-alpha.20 (a release with no change of its own)
 

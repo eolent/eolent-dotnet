@@ -1,7 +1,7 @@
 {
   "manifestVersion": "0.2",
   "name": "kafka",
-  "version": "0.2.0-alpha.20",
+  "version": "0.2.0-alpha.21",
   "displayName": "Kafka",
   "description": "Writes chosen events to Kafka topics and reads topics into events (spec/kafka.md).",
   "permissions": [

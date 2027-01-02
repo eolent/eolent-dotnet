@@ -1,7 +1,7 @@
 {
   "manifestVersion": "0.2",
   "name": "contracts",
-  "version": "0.2.0-alpha.20",
+  "version": "0.2.0-alpha.21",
   "displayName": "Contracts",
   "description": "The conformance sample's entities of the import category (hub spec/import.md): a contract is created one by one or many at a time from rows, and names its partner by id or by name.",
   "permissions": [

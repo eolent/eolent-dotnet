@@ -1,7 +1,7 @@
 {
   "manifestVersion": "0.2",
   "name": "files",
-  "version": "0.2.0-alpha.20",
+  "version": "0.2.0-alpha.21",
   "displayName": "Files",
   "description": "Stores the files that other modules attach to their records (spec/files.md). The operations on the files of a record belong to the module of the record; the one operation of this module serves public pictures.",
   "settings": [
