@@ -292,7 +292,7 @@ internal static partial class EntityGenerator
         => "        Sortable = [" + string.Join(", ", SortFields(entity).Select(static f => f.Wire).Prepend("createdAt").Select(static name => $"\"{name}\"")) + "],";
 
     private static string SortProperties(EntityDefinition entity)
-        => string.Concat(SortFields(entity).Select(static f => $"\n        .By(\"{f.Wire}\", static e => e.{f.Name})"));
+        => string.Concat(SortFields(entity).Select(static f => $"\n        .By{(f.Required ? string.Empty : "Optional")}(\"{f.Wire}\", static e => e.{f.Name})"));
 
     private const string IdsHelper =
         "    // The ids of a filter (filter[id]=a,b, or that of a reference field), or null when it is not given; the parser has already checked that each is a UUID.\n    private static Guid[]? Ids(ListRequest request, string name)\n        => request.Equal.TryGetValue(name, out var values) ? [.. values.Cast<Guid>()] : null;\n";
@@ -330,7 +330,7 @@ internal static partial class EntityGenerator
             return string.Empty;
         }
 
-        return EntityDefinition.CanSort(display) ? "            entity.HasIndex(static e => new { e.TenantId, e.@Display@, e.Id });" : "            entity.HasIndex(static e => new { e.TenantId, e.@Display@ });";
+        return display.Sortable || EntityDefinition.CanSort(display) ? "            entity.HasIndex(static e => new { e.TenantId, e.@Display@, e.Id });" : "            entity.HasIndex(static e => new { e.TenantId, e.@Display@ });";
     }
 
     private static string ReferenceIndexes(EntityDefinition entity)

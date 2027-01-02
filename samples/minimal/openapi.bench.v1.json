@@ -10360,7 +10360,8 @@
           }
         ],
         "x-eolent-sortable": [
-          "createdAt"
+          "createdAt",
+          "code"
         ],
         "x-eolent-filterable": [
           "deleted"

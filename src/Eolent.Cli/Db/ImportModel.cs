@@ -388,10 +388,10 @@ internal static class ImportModel
         bool Shown(string name) => name is "createdAt" or "updatedAt" || !known.Contains(name) || properties.Exists(p => p.Column.Source.Property == name);
         var always = properties.Where(static p => p.Column.Number).Select(static p => p.Column.Source.Property!).ToList();
         var sorts = (entity.SortBy ?? []).Where(Shown).Concat(always).Distinct(StringComparer.Ordinal).Select(n => Listed(n, "sortBy")).ToList();
-        if (sorts.Find(static s => s.Reference is not null || s.Property.Nullable || s.Property.Part.Optional || s.Property.Column.Source.Codes is not null
+        if (sorts.Find(static s => s.Reference is not null || s.Property.Column.Source.Codes is not null
             || s.Property.Type is not ("string" or "int" or "long" or "decimal" or "DateOnly" or "DateTimeOffset")) is { } unsortable)
         {
-            throw new ImportException($"{entity.Name}: sortBy names {unsortable.Wire}, which cannot be sorted by: a list is sorted by a text, a number, a date or a time that every record has, not by a code or a reference");
+            throw new ImportException($"{entity.Name}: sortBy names {unsortable.Wire}, which cannot be sorted by: a list is sorted by a text, a number, a date or a time, not by a code or a reference");
         }
 
         var filters = (entity.FilterBy ?? []).Where(Shown).Concat(always).Distinct(StringComparer.Ordinal).Select(n => Listed(n, "filterBy")).ToList();

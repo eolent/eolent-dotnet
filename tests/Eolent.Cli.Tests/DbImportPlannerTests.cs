@@ -76,18 +76,23 @@ public sealed class DbImportPlannerTests
     }
 
     [Fact]
-    public void A_sort_by_a_column_that_may_be_empty_is_a_problem_of_the_report_and_nothing_is_generated()
+    public void A_list_can_be_sorted_by_a_column_that_may_be_empty_and_not_by_a_yes_or_no()
     {
         var schema = new DbSchema { Kind = DbKind.PostgreSql, ServerVersion = "18", MajorVersion = 18, Schema = "shop" };
-        schema.Tables.Add(Table("orders", ("id", "int4", false, null), ("name", "varchar", false, 100), ("issued_on", "date", true, null)));
+        schema.Tables.Add(Table("orders", ("id", "int4", false, null), ("name", "varchar", false, 100), ("issued_on", "date", true, null), ("paid", "bool", true, null)));
         var earlier = new Dictionary<string, EarlierTable>(StringComparer.Ordinal);
         var first = ImportPlanner.Plan(new PlanInput("Sales", schema, null, null, null, earlier));
         Assert.DoesNotContain(first.Problems, static p => p.Contains("sortBy", StringComparison.Ordinal));
         first.Entities.Single().SortBy!.Add("issuedOn");
 
+        var sorted = ImportPlanner.Plan(new PlanInput("Sales", schema, null, first, null, earlier));
+
+        Assert.DoesNotContain(sorted.Problems, static p => p.Contains("sortBy", StringComparison.Ordinal));
+        sorted.Entities.Single().SortBy!.Add("paid");
+        first = sorted;
         var again = ImportPlanner.Plan(new PlanInput("Sales", schema, null, first, null, earlier));
 
-        var problem = Assert.Single(again.Problems, static p => p.Contains("sortBy names issuedOn, which cannot be sorted by", StringComparison.Ordinal));
+        var problem = Assert.Single(again.Problems, static p => p.Contains("sortBy names paid, which cannot be sorted by", StringComparison.Ordinal));
         Assert.Contains(problem, ImportModel.Open(again));
         Assert.Equal(problem, Assert.Throws<ImportException>(() => ImportModel.Build(again)).Message);
     }

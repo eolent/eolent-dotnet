@@ -310,6 +310,7 @@
       }
     }
   },
+  "optionalSort": { "collectionPath": "/api/v1/notes", "createBody": { "title": "conformance note to sort" }, "property": "code" },
   "deployment": {
     "capabilities": [
       "localization",

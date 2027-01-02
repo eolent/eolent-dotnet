@@ -288,17 +288,19 @@ internal sealed partial record EntityDefinition(string Name, string Plural, IRea
         return problem is null ? (marked, null) : ([], problem);
     }
 
-    /// <summary>Whether a list can be sorted by the field: every row has a value of it, and a value is short enough to be a position in a cursor.</summary>
+    /// <summary>
+    /// Whether a list is sorted by the field without being asked (the field that names a row), which is not whether it can be sorted by at all: the field is required, so every row has a value of it, and a value is short enough to be a position in a cursor. A field that may be empty is sorted by only when
+    /// <c>sortable</c> asks for it; its empty values come last.
+    /// </summary>
     public static bool CanSort(EntityField field)
     {
         ArgumentNullException.ThrowIfNull(field);
-        return SortProblem(field) is null;
+        return field.Required && SortProblem(field) is null;
     }
 
     private static string? SortProblem(EntityField f)
         => f.IsSecret || f.IsJson || f.Long ? $"\"{f.Name}\" cannot be sortable: a list is not sorted by a secret, a JSON field or long text"
         : f.Type is FieldType.Bool or FieldType.Guid ? $"\"{f.Name}\" cannot be sortable: a yes-or-no or an id gives no order a person can use"
-        : !f.Required ? $"\"{f.Name}\" cannot be sortable: a list pages by the value of its order, so every row needs one; add :required"
         : f.Type == FieldType.String && f.Length > MaxSortLength ? $"\"{f.Name}\" cannot be sortable: a text of more than {MaxSortLength} characters does not fit into a cursor"
         : null;
 
