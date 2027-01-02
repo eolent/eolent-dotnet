@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -101,17 +102,24 @@ public sealed record LoadReportCounts(string Entity, string Table, int Read, int
 /// </summary>
 public sealed record LoadReportSum(string Check, string? Group, string Source, string Target, string Difference, bool Accepted, string? Reason = null, string? Expected = null, string Merged = "0");
 
+/// <summary>The rows of a field that were not compared because the module could not tell what the record holds.</summary>
+public sealed record LoadReportSkipped(string Field, int Rows);
+
 /// <summary>
 /// An entity that no check names (spec/load.md section 12.2): the fields whose sums were compared all the same, those whose values were compared record by record, and those that were not compared at all.
 /// </summary>
 public sealed record LoadReportNotCompared(string Entity, IReadOnlyList<string> Summed, IReadOnlyList<string> Values, IReadOnlyList<string> Uncompared)
 {
+    /// <summary>For each field of which the writer could not tell the value of a record, the number of rows skipped so.</summary>
+    public IReadOnlyList<LoadReportSkipped> Skipped { get; init; } = [];
+
     // What a person is told of it.
     internal string Said
         => $"No check compares {Entity}: that its old rows have records was compared"
             + (Summed.Count == 0 ? "" : $", the sums of {string.Join(", ", Summed)}")
             + (Values.Count == 0 ? "" : $", and record by record the values of {string.Join(", ", Values)} where the old row has one")
-            + (Uncompared.Count == 0 ? "." : $". Not compared: {string.Join(", ", Uncompared)}.");
+            + (Uncompared.Count == 0 ? "." : $". Not compared: {string.Join(", ", Uncompared)}.")
+            + (Skipped.Count == 0 ? "" : $" Rows skipped because the value could not be told: {string.Join(", ", Skipped.Select(static s => FormattableString.Invariant($"{s.Field} {s.Rows}")))}.");
 }
 
 /// <summary>A row that was not loaded.</summary>

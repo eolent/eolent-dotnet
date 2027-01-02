@@ -415,6 +415,8 @@ public abstract partial class LoadContract
 
         var sum = Assert.Single(report.Sums, static s => s.Check == "values:Sales.Invoice.number");
         Assert.Equal(("29", "28"), (sum.Source, sum.Target));
+        var entity = Assert.Single(report.NotCompared);
+        Assert.Equal(new LoadReportSkipped("number", 1), Assert.Single(entity.Skipped));
         Assert.Equal("number", Assert.Single(report.Listed, static l => l.Code == "value-differs").Field);
     }
 
@@ -431,6 +433,7 @@ public abstract partial class LoadContract
 
         var entity = Assert.Single(report.NotCompared);
         Assert.Contains("number", entity.Uncompared);
+        Assert.Equal(new LoadReportSkipped("number", Invoices), Assert.Single(entity.Skipped));
         Assert.DoesNotContain(report.Sums, static s => s.Check == "values:Sales.Invoice.number");
     }
 
