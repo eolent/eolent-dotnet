@@ -166,7 +166,7 @@ public static partial class LoadRunner
                     }
                 }
 
-                var (uncheckedSums, notCompared) = await CompareUncheckedAsync(snapshot, db, lookup, plan, request.Mapping, services.GetServices<LoadSpecialCheck>(), lines, accepted, cancellationToken).ConfigureAwait(false);
+                var (uncheckedSums, notCompared, differing) = await CompareUncheckedAsync(services, snapshot, db, lookup, plan, request.Mapping, services.GetServices<LoadSpecialCheck>(), lines, accepted, cancellationToken).ConfigureAwait(false);
                 sums.AddRange(uncheckedSums);
 
                 var rejected = lines.Where(static l => l.Kind == "rejected").Select(l => accepted.Judge(l.Entity, l.LegacyId, l.Field.Length == 0 ? null : l.Field, l.Code)).ToList();
@@ -210,7 +210,7 @@ public static partial class LoadRunner
                     Merged = [.. merged.OrderBy(static r => r.LegacyId, StringComparer.Ordinal)
                         .Select(r => new LoadReportMerged(r.Entity, r.LegacyId, byRecord.GetValueOrDefault((r.Entity, r.NewId), string.Empty)))],
                     Conflicts = conflicts,
-                    Listed = [.. lines.Where(static l => l.Kind == "listed").Select(static l => new LoadReportListed(l.Entity, l.LegacyId, l.Code)).Concat(accepted.Unused())],
+                    Listed = [.. lines.Where(static l => l.Kind == "listed").Select(static l => new LoadReportListed(l.Entity, l.LegacyId, l.Code)).Concat(differing).Concat(accepted.Unused())],
                     ChangedValues = outcome.ChangedValues,
                     NotCompared = notCompared,
                     Unloaded = [.. unloaded.Where(static u => u.Value > 0).Select(static u => new LoadReportUnloaded(u.Key, u.Value))],

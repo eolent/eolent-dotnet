@@ -98,6 +98,16 @@ public sealed class ImportLabelsTests
         Assert.DoesNotContain(again.Problems, static p => p.StartsWith("labels", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public void A_label_of_the_names_file_that_no_screen_can_write_is_a_problem()
+    {
+        var schema = Schema(("orders", "name"));
+
+        var report = ImportPlanner.Plan(new PlanInput("Sales", schema, null, null, Described("Order \"A\"", "Title"), None));
+
+        Assert.Contains(report.Problems, static p => p.StartsWith("labels, names file, orders:", StringComparison.Ordinal));
+    }
+
     private static ImportDescription Described(string entity, string column)
         => new()
         {

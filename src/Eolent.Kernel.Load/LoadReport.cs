@@ -101,13 +101,17 @@ public sealed record LoadReportCounts(string Entity, string Table, int Read, int
 /// </summary>
 public sealed record LoadReportSum(string Check, string? Group, string Source, string Target, string Difference, bool Accepted, string? Reason = null, string? Expected = null, string Merged = "0");
 
-/// <summary>An entity that no check names (spec/load.md section 12.2), with the fields whose sums were compared all the same.</summary>
-public sealed record LoadReportNotCompared(string Entity, IReadOnlyList<string> Summed)
+/// <summary>
+/// An entity that no check names (spec/load.md section 12.2): the fields whose sums were compared all the same, those whose values were compared record by record, and those that were not compared at all.
+/// </summary>
+public sealed record LoadReportNotCompared(string Entity, IReadOnlyList<string> Summed, IReadOnlyList<string> Values, IReadOnlyList<string> Uncompared)
 {
     // What a person is told of it.
-    internal string Said => Summed.Count == 0
-        ? $"No check compares {Entity}: only that its old rows have records was compared, none of its values."
-        : $"No check compares {Entity}: only that its old rows have records and the sums of {string.Join(", ", Summed)} were compared, no other value.";
+    internal string Said
+        => $"No check compares {Entity}: that its old rows have records was compared"
+            + (Summed.Count == 0 ? "" : $", the sums of {string.Join(", ", Summed)}")
+            + (Values.Count == 0 ? "" : $", and record by record the values of {string.Join(", ", Values)} where the old row has one")
+            + (Uncompared.Count == 0 ? "." : $". Not compared: {string.Join(", ", Uncompared)}.");
 }
 
 /// <summary>A row that was not loaded.</summary>
@@ -122,8 +126,8 @@ public sealed record LoadReportMerged(string Entity, string LegacyId, string Int
 /// <summary>A record changed here and in the old system.</summary>
 public sealed record LoadReportConflict(string Entity, string LegacyId, bool Accepted, string? Reason = null);
 
-/// <summary>Another thing the run or the check lists.</summary>
-public sealed record LoadReportListed(string Entity, string LegacyId, string Code);
+/// <summary>Another thing the run or the check lists; <c>Field</c> where it is of one value, as for <c>value-differs</c>.</summary>
+public sealed record LoadReportListed(string Entity, string LegacyId, string Code, [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Field = null);
 
 /// <summary>Records of an entity that no load made.</summary>
 public sealed record LoadReportUnloaded(string Entity, int Count);

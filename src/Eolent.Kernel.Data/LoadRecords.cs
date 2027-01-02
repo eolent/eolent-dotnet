@@ -20,11 +20,17 @@ internal static class LoadRecords
     private static readonly MethodInfo States = typeof(LoadRecords).GetMethod(nameof(StatesOfAsync), BindingFlags.NonPublic | BindingFlags.Static)!;
     private static readonly MethodInfo Values = typeof(LoadRecords).GetMethod(nameof(ValuesOfAsync), BindingFlags.NonPublic | BindingFlags.Static)!;
 
+    private static readonly MethodInfo ByIds = typeof(LoadRecords).GetMethod(nameof(RecordsOfAsync), BindingFlags.NonPublic | BindingFlags.Static)!;
+
     private static readonly MethodInfo Live = typeof(LoadRecords).GetMethod(nameof(LiveAsync), BindingFlags.NonPublic | BindingFlags.Static)!;
 
     // The records among ids that exist, deleted ones included.
     public static Task<Dictionary<Guid, RecordState>> ReadAsync(EolentDbContext context, Type type, IReadOnlyList<Guid> ids, CancellationToken cancellationToken)
         => (Task<Dictionary<Guid, RecordState>>)States.MakeGenericMethod(type).Invoke(null, [context, ids, cancellationToken])!;
+
+    // The records among ids that exist and are not deleted.
+    public static Task<Dictionary<Guid, object>> ReadLiveAsync(EolentDbContext context, Type type, IReadOnlyList<Guid> ids, CancellationToken cancellationToken)
+        => (Task<Dictionary<Guid, object>>)ByIds.MakeGenericMethod(type).Invoke(null, [context, ids, cancellationToken])!;
 
     // The value of one property of every record of the tenant, deleted ones included, one at a time.
     public static IAsyncEnumerable<(Guid Id, object? Value)> ReadValuesAsync(EolentDbContext context, Type type, string property)
@@ -82,6 +88,15 @@ internal static class LoadRecords
         }
 
         return found;
+    }
+
+    private static async Task<Dictionary<Guid, object>> RecordsOfAsync<T>(EolentDbContext context, IReadOnlyList<Guid> ids, CancellationToken cancellationToken)
+        where T : class
+    {
+        var key = context.Model.FindEntityType(typeof(T))!.FindPrimaryKey()!.Properties[0];
+        var name = key.Name;
+        var records = await context.Set<T>().AsNoTracking().Where(e => ids.Contains(EF.Property<Guid>(e, name))).ToListAsync(cancellationToken).ConfigureAwait(false);
+        return records.ToDictionary(r => (Guid)key.GetGetter().GetClrValue(r)!, static r => (object)r);
     }
 
     private static async IAsyncEnumerable<(Guid Id, object? Value)> ValuesOfAsync<T>(EolentDbContext context, string property)

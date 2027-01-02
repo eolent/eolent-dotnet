@@ -155,6 +155,24 @@ internal static class ImportLabels
     private static string? FieldLabel(ReportColumn column, TableDescription? given, string? comment)
         => Fit(given?.Columns.GetValueOrDefault(column.Column)?.Label) ?? Short(comment) ?? Words(column.Property!, column.Use == "reference");
 
+    /// <summary>The labels of the names file for the tables of <paramref name="report"/> that no screen can write, by table or <c>table.column</c>.</summary>
+    public static IEnumerable<string> Unfit(ImportReport report, ImportDescription? description)
+    {
+        foreach (var table in report.Tables.Where(t => t.Decision == "import"))
+        {
+            if ((description?.Tables.GetValueOrDefault($"{report.Module}.{table.Table}") ?? description?.Tables.GetValueOrDefault(table.Table)) is not { } given)
+            {
+                continue;
+            }
+
+            var said = new[] { (table.Table, given.Label), (table.Table, given.PluralLabel) }.Concat(given.Columns.Select(c => (Key(table.Table, c.Key), c.Value.Label)));
+            foreach (var name in said.Where(static l => l.Item2 is not null && Fit(l.Item2) is null).Select(static l => l.Item1).Distinct(StringComparer.Ordinal))
+            {
+                yield return name;
+            }
+        }
+    }
+
     /// <summary>The key of a column's label in <see cref="ReportLabels.Fields"/>.</summary>
     public static string Key(string table, string column) => table + "." + column;
 

@@ -40,10 +40,11 @@ public static partial class LoadRunner
         public int NewUnreadable { get; set; }
     }
 
-    private static async Task<(List<LoadReportSum> Sums, List<LoadReportNotCompared> NotCompared)> CompareUncheckedAsync(
-        ILoadSnapshot snapshot, EolentDbContext db, EolentDbContext lookup, LoadPlan plan, LoadMapping mapping, IEnumerable<LoadSpecialCheck> specials,
+    private static async Task<(List<LoadReportSum> Sums, List<LoadReportNotCompared> NotCompared, List<LoadReportListed> Differing)> CompareUncheckedAsync(
+        IServiceProvider services, ILoadSnapshot snapshot, EolentDbContext db, EolentDbContext lookup, LoadPlan plan, LoadMapping mapping, IEnumerable<LoadSpecialCheck> specials,
         List<LoadLineRow> lines, LoadAccepted accepted, CancellationToken cancellationToken)
     {
+        var differing = new List<LoadReportListed>();
         var compared = mapping.Checks.Select(static c => c.Target.Entity).Concat(specials.SelectMany(static s => s.Compares)).ToHashSet(StringComparer.Ordinal);
         var sums = new List<LoadReportSum>();
         var notCompared = new List<LoadReportNotCompared>();
@@ -53,7 +54,9 @@ public static partial class LoadRunner
             var entries = group.ToList();
             var found = await ReadUncheckedAsync(snapshot, lookup, mapping, entity, entries, lines, cancellationToken).ConfigureAwait(false);
             await FindUncheckedAsync(db, lookup, mapping.Source, entity, entries, found, cancellationToken).ConfigureAwait(false);
-            notCompared.Add(new LoadReportNotCompared(entity, found.Fields));
+            var values = await CompareValuesAsync(services, snapshot, db, lookup, plan, mapping, entity, entries, lines, cancellationToken).ConfigureAwait(false);
+            notCompared.Add(new LoadReportNotCompared(entity, found.Fields, values.Fields, values.Uncompared));
+            differing.AddRange(values.Differing);
 
             sums.Add(accepted.Judge("rows:" + entity, null, found.Rows.Count, found.Present, null));
             sums.AddRange(found.Fields.Select((name, i) => accepted.Judge($"sum:{entity}.{name}", null, found.Old[i], found.Now[i], null, -found.Merged[i])));
@@ -61,9 +64,11 @@ public static partial class LoadRunner
             {
                 sums.Add(accepted.Judge("rows:" + entity, Unreadable, found.OldUnreadable, found.NewUnreadable, null));
             }
+
+            sums.AddRange(values.Sums.Select(s => accepted.Judge(s.Check, null, s.Source, s.Target, null)));
         }
 
-        return (sums, notCompared);
+        return (sums, notCompared, differing);
     }
 
     private static async Task<Unchecked> ReadUncheckedAsync(
