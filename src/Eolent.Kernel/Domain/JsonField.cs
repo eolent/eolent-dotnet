@@ -97,7 +97,7 @@ public sealed class JsonField : IEquatable<JsonField>
     /// <inheritdoc />
     public bool Equals(JsonField? other)
         // DeepEquals matches the members of an object by name, whatever their order (jsonb returns its own); the text comparison only saves the work when the order is the same.
-        =>other is not null && (ReferenceEquals(this, other) || (IsAcceptable && other.IsAcceptable && (Text == other.Text || JsonElement.DeepEquals(_value, other._value))));
+        => other is not null && (ReferenceEquals(this, other) || (IsAcceptable && other.IsAcceptable && (Text == other.Text || JsonElement.DeepEquals(_value, other._value))));
 
     /// <inheritdoc />
     public override bool Equals(object? obj) => Equals(obj as JsonField);
