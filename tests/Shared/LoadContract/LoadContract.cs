@@ -100,7 +100,7 @@ public abstract partial class LoadContract : IDisposable
         public ValueTask DisposeAsync() => Services.DisposeAsync();
     }
 
-    protected async Task<Host> HostAsync(string? connectionString = null, Logs? logs = null, bool updates = true, Action<IServiceCollection>? configure = null, bool files = false, bool resolvesErased = false)
+    protected async Task<Host> HostAsync(string? connectionString = null, Logs? logs = null, bool updates = true, Action<IServiceCollection>? configure = null, bool files = false, bool resolvesErased = false, IReadOnlyList<LoadValueRead>? invoiceReads = null)
     {
         var connection = connectionString ?? NewDatabase();
         var services = new ServiceCollection();
@@ -147,7 +147,7 @@ public abstract partial class LoadContract : IDisposable
         services.AddEolentAudit();
         services.AddEolentOutbox();
         services.AddEolentLoad();
-        services.AddSalesWriters(updates, deletesInvoices: files, resolvesErased: resolvesErased);
+        services.AddSalesWriters(updates, deletesInvoices: files, resolvesErased: resolvesErased, invoiceReads: invoiceReads);
         services.AddSingleton<Switches>();
         configure?.Invoke(services);
         var host = new Host(services.BuildServiceProvider(validateScopes: true), connection);

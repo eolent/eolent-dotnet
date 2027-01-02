@@ -26,14 +26,20 @@ public static partial class LoadRunner
 
     private sealed record ValueSum(string Check, decimal Source, decimal Target);
 
-    private sealed record Values(List<string> Fields, List<string> Uncompared, List<ValueSum> Sums, List<LoadReportListed> Differing);
+    private sealed record Values(List<string> Fields, List<string> Uncompared, List<ValueSum> Sums, List<LoadReportListed> Differing)
+    {
+        public List<LoadReportSkipped> Skipped { get; init; } = [];
+    }
 
     // How one field of the request is found in the record.
-    private sealed record Comparison(PlanField Field, JsonPropertyInfo Property, Func<object, object?> Stored)
+    private sealed record Comparison(PlanField Field, JsonPropertyInfo Property, Func<object, object?>? Stored, LoadValueRead? Read)
     {
         public int Compared { get; set; }
 
         public int Same { get; set; }
+
+        // Rows with a value of which the writer could tell nothing.
+        public int Untold { get; set; }
     }
 
     private sealed record PartComparison(PlanField Field, LoadPart Part)
@@ -62,9 +68,13 @@ public static partial class LoadRunner
                 parts.Add(new PartComparison(field, part));
             }
             // A user is matched by a file of the load, which a check does not read.
+            else if (field.Rule.User is null && writer.Reads.FirstOrDefault(r => r.Field == field.Name) is { } read)
+            {
+                comparisons.Add(new Comparison(field, field.Property, null, read));
+            }
             else if (field.Rule.User is null && StoredOf(writer, field) is { } stored)
             {
-                comparisons.Add(new Comparison(field, field.Property, stored));
+                comparisons.Add(new Comparison(field, field.Property, stored, null));
             }
             else
             {
@@ -109,6 +119,15 @@ public static partial class LoadRunner
             }
         }
 
+        var skipped = comparisons.Where(static c => c.Untold > 0).Select(static c => new LoadReportSkipped(c.Field.Name, c.Untold)).ToList();
+
+        // A field of which the writer could tell nothing for any row was not compared: a sum of no rows would read as agreement.
+        foreach (var untold in comparisons.Where(static c => c.Compared == 0 && c.Untold > 0).ToList())
+        {
+            comparisons.Remove(untold);
+            uncompared.Add(untold.Field.Name);
+        }
+
         var sums = comparisons.Select(c => new ValueSum($"values:{entity}.{c.Field.Name}", c.Compared, c.Same)).ToList();
         foreach (var part in parts)
         {
@@ -116,7 +135,7 @@ public static partial class LoadRunner
             sums.AddRange(part.Part.Numbers.Select((number, i) => new ValueSum($"sum:{entity}.{part.Field.Name}.{number}", part.Old[i], part.Now[i])));
         }
 
-        return new Values([.. comparisons.Select(static c => c.Field.Name).Concat(parts.Select(static p => p.Field.Name))], [.. uncompared], sums, differing);
+        return new Values([.. comparisons.Select(static c => c.Field.Name).Concat(parts.Select(static p => p.Field.Name))], [.. uncompared], sums, differing) { Skipped = skipped };
     }
 
     private static async Task CompareBatchAsync(
@@ -142,6 +161,20 @@ public static partial class LoadRunner
         }
 
         var found = rows.Where(r => map.TryGetValue(r.LegacyKey!, out var id) && records.ContainsKey(id)).ToList();
+        var read = new Dictionary<LoadValueRead, IReadOnlyDictionary<Guid, object?>>();
+        foreach (var comparison in comparisons.Where(static c => c.Read is not null))
+        {
+            // No record of this batch is loaded: nothing to ask the reader.
+            if (found.Count == 0)
+            {
+                read[comparison.Read!] = new Dictionary<Guid, object?>();
+                continue;
+            }
+
+            using var scope = services.CreateScope();
+            read[comparison.Read!] = await comparison.Read!.Read(scope.ServiceProvider, [.. found.Select(r => map[r.LegacyKey!])], cancellationToken).ConfigureAwait(false);
+        }
+
         foreach (var row in found)
         {
             var record = records[map[row.LegacyKey!]];
@@ -150,7 +183,17 @@ public static partial class LoadRunner
             {
                 var name = comparison.Field.Name;
                 object? old;
-                var now = comparison.Stored(record);
+                object? now;
+                if (comparison.Read is null)
+                {
+                    now = comparison.Stored!(record);
+                }
+                else if (!read[comparison.Read].TryGetValue(map[row.LegacyKey!], out now))
+                {
+                    comparison.Untold += row.Values[name] is not null || references.ContainsKey(name) ? 1 : 0;
+                    continue;
+                }
+
                 if (references.TryGetValue(name, out var reference))
                 {
                     // A reference without a target (the check marks it) leaves the record's reference empty.
@@ -211,6 +254,12 @@ public static partial class LoadRunner
                 for (var i = 0; i < part.Part.Numbers.Count; i++)
                 {
                     var number = part.Part.Numbers[i];
+                    // A member that no old item has (or that the old row leaves empty) is the module's own, as a field that the old row leaves empty.
+                    if (!old.Any(item => item is JsonObject o && o[number] is not null))
+                    {
+                        continue;
+                    }
+
                     var before = old.Sum(item => item is JsonObject o && o[number] is { } value ? Number(value) : 0);
                     var after = now.Sum(item => item.GetValueOrDefault(number) ?? 0);
                     part.Old[i] += before;

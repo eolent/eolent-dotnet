@@ -85,6 +85,14 @@ public sealed record LoadPart(
     string Field, IReadOnlyList<string> Numbers,
     Func<IServiceProvider, IReadOnlyList<Guid>, CancellationToken, Task<IReadOnlyDictionary<Guid, IReadOnlyList<IReadOnlyDictionary<string, decimal?>>>>> Read);
 
+/// <summary>
+/// A value of the request that the record does not hold itself, such as the address of a company, which is a record of its own. <c>load check</c> reads it for many records at once and compares it like any other value.
+/// </summary>
+/// <param name="Field">The field of the request (<c>addressCity</c>).</param>
+/// <param name="Read">The value stored for each of the records with these ids. A record without an entry has no such value to tell and is not compared; one with an entry of null holds nothing. It reads and writes nothing; it
+/// runs for the tenant of the check. The dictionary is never null. Only the first read of a field counts, and a read of a field wins over <c>Stored</c> for it.</param>
+public sealed record LoadValueRead(string Field, Func<IServiceProvider, IReadOnlyList<Guid>, CancellationToken, Task<IReadOnlyDictionary<Guid, object?>>> Read);
+
 /// <summary>How a load writes one entity. Registered with <see cref="LoadWriterServiceCollectionExtensions.AddEolentLoadWriter"/>.</summary>
 public abstract class LoadWriter
 {
@@ -132,6 +140,9 @@ public abstract class LoadWriter
 
     /// <summary>The values of the request that are kept in other tables, such as the lines of a document, which <c>load check</c> reads back and adds up (spec/load.md section 12.2).</summary>
     public IReadOnlyList<LoadPart> Parts { get; init; } = [];
+
+    /// <summary>The values of the request that are read from other tables, which <see cref="Stored"/> cannot do from the record alone (spec/load.md section 12.2).</summary>
+    public IReadOnlyList<LoadValueRead> Reads { get; init; } = [];
 
     /// <summary>For a module that fills a read model from its events: builds it, after the module's entities are loaded (spec/load.md section 6).</summary>
     public Func<IServiceProvider, CancellationToken, Task>? Rebuild { get; init; }

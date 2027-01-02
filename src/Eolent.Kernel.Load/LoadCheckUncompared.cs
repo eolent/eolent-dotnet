@@ -55,7 +55,7 @@ public static partial class LoadRunner
             var found = await ReadUncheckedAsync(snapshot, lookup, mapping, entity, entries, lines, cancellationToken).ConfigureAwait(false);
             await FindUncheckedAsync(db, lookup, mapping.Source, entity, entries, found, cancellationToken).ConfigureAwait(false);
             var values = await CompareValuesAsync(services, snapshot, db, lookup, plan, mapping, entity, entries, lines, cancellationToken).ConfigureAwait(false);
-            notCompared.Add(new LoadReportNotCompared(entity, found.Fields, values.Fields, values.Uncompared));
+            notCompared.Add(new LoadReportNotCompared(entity, found.Fields, values.Fields, values.Uncompared) { Skipped = values.Skipped });
             differing.AddRange(values.Differing);
 
             sums.Add(accepted.Judge("rows:" + entity, null, found.Rows.Count, found.Present, null));

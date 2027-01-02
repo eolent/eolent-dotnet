@@ -398,6 +398,46 @@ public abstract partial class LoadContract
     }
 
     [Fact]
+    public async Task A_value_that_the_record_does_not_hold_is_compared_with_what_the_writer_reads_and_a_record_it_cannot_tell_of_is_left_out()
+    {
+        // The writer reads the number elsewhere: it has nothing to tell of the first invoice, and reads another number for the second.
+        var read = new LoadValueRead("number", static async (services, ids, cancellationToken) =>
+        {
+            var numbers = await services.GetRequiredService<LoadContext>().Invoices.AsNoTracking().Where(i => ids.Contains(i.Id)).ToDictionaryAsync(static i => i.Id, static i => i.Number, cancellationToken);
+            return numbers.Where(static n => n.Value != "INV-1").ToDictionary(static n => n.Key, static n => (object?)(n.Value == "INV-2" ? "another" : n.Value));
+        });
+        await using var host = await HostAsync(invoiceReads: [read]);
+        Write("clients", Clients());
+        Write("bills", Bills());
+        await RunAsync(host, mapping: Unnamed);
+
+        var report = await CheckAsync(host, Unnamed);
+
+        var sum = Assert.Single(report.Sums, static s => s.Check == "values:Sales.Invoice.number");
+        Assert.Equal(("29", "28"), (sum.Source, sum.Target));
+        var entity = Assert.Single(report.NotCompared);
+        Assert.Equal(new LoadReportSkipped("number", 1), Assert.Single(entity.Skipped));
+        Assert.Equal("number", Assert.Single(report.Listed, static l => l.Code == "value-differs").Field);
+    }
+
+    [Fact]
+    public async Task A_field_of_which_the_writer_can_tell_nothing_for_any_record_is_listed_as_not_compared()
+    {
+        var read = new LoadValueRead("number", static (_, _, _) => Task.FromResult<IReadOnlyDictionary<Guid, object?>>(new Dictionary<Guid, object?>()));
+        await using var host = await HostAsync(invoiceReads: [read]);
+        Write("clients", Clients());
+        Write("bills", Bills());
+        await RunAsync(host, mapping: Unnamed);
+
+        var report = await CheckAsync(host, Unnamed);
+
+        var entity = Assert.Single(report.NotCompared);
+        Assert.Contains("number", entity.Uncompared);
+        Assert.Equal(new LoadReportSkipped("number", Invoices), Assert.Single(entity.Skipped));
+        Assert.DoesNotContain(report.Sums, static s => s.Check == "values:Sales.Invoice.number");
+    }
+
+    [Fact]
     public async Task An_entity_that_a_check_in_code_says_it_compares_is_not_listed()
     {
         await using var host = await HostAsync(configure: static services => services.AddEolentLoadCheck("Bills", static (_, _, _) => Task.FromResult<IReadOnlyList<LoadCheckSum>>([]), ["Sales.Invoice"]));
