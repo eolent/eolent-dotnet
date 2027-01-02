@@ -77,9 +77,6 @@ internal static class ImportPlanner
         }
 
         var result = input.Previous is null ? described : Merge(input.Previous, auto, described, input.Chosen);
-        result.Labels = input.Previous is null
-            ? ImportLabels.Propose(result, input.Schema, input.Description)
-            : ImportLabels.Merge(input.Previous, result, input.Schema, input.Description);
         Finish(result, auto, input);
         return result;
     }
@@ -1160,6 +1157,10 @@ internal static class ImportPlanner
 
         var unheld = SettleReferences(report, input);
         SettleKeys(report);
+        // After the references are settled: a label is made from the property a column ends up with.
+        report.Labels = input.Previous is null
+            ? ImportLabels.Propose(report, schema, input.Description)
+            : ImportLabels.Merge(input.Previous, report, schema, input.Description);
 
         foreach (var entity in report.Usable().Where(e => e.Writing.Enabled))
         {
