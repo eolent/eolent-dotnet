@@ -8,6 +8,7 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Eolent.Kernel.Data;
+using Eolent.Kernel.Manifests;
 using Eolent.Kernel.Monetary;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -74,7 +75,7 @@ public static partial class LoadRunner
     /// Compares the old data with the new (spec/load.md section 12) and gives the report. There is no tolerance: the check passes only when every difference of every check, every rejected row and every conflict of the
     /// last run is zero or has its line among the accepted ones. It records a pass, which closing needs, only with <c>Record</c> set; a failure takes a pass away with or without it.
     /// </summary>
-    /// <exception cref="LoadRefusedException">The mapping does not fit, no run has finished, or the accepted differences cannot be read.</exception>
+    /// <exception cref="LoadRefusedException">The mapping does not fit, a check in code names an entity that no module declares, no run has finished, or the accepted differences cannot be read.</exception>
     /// <exception cref="LoadFailedException">The check stopped.</exception>
     public static async Task<LoadReport> CheckAsync(IServiceProvider services, LoadCheckRequest request, CancellationToken cancellationToken = default)
     {
@@ -85,6 +86,7 @@ public static partial class LoadRunner
             services,
             () =>
             {
+                RefuseUnknownCompares(services);
                 using var scope = services.CreateScope();
                 var plan = LoadPlan.Build(
                     request.Mapping, [.. services.GetServices<LoadWriter>()], [.. services.GetServices<LoadTransform>()], services.GetRequiredService<Modules.IModuleCatalog>(),
@@ -99,6 +101,21 @@ public static partial class LoadRunner
                 return report;
             },
             cancellationToken).ConfigureAwait(false);
+    }
+
+    // A wrong name would leave the entity it means to the comparison by rows, and nobody would know.
+    private static void RefuseUnknownCompares(IServiceProvider services)
+    {
+        var known = services.GetRequiredService<Modules.IModuleCatalog>().Manifests
+            .SelectMany(static m => m.Entities.Select(e => ManifestNaming.PascalModule(m.Name) + "." + e.Name))
+            .ToHashSet(StringComparer.Ordinal);
+        List<string> problems = [.. services.GetServices<LoadSpecialCheck>()
+            .SelectMany(special => special.Compares.Where(name => !known.Contains(name))
+                .Select(name => $"check \"{special.Id}\": it says that it compares {name}, which no installed module declares"))];
+        if (problems.Count > 0)
+        {
+            throw new LoadRefusedException(problems);
+        }
     }
 
     // How many records, or ids, one question to the map is about.

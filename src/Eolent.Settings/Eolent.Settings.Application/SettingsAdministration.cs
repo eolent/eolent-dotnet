@@ -7,8 +7,10 @@ using System.Threading.Tasks;
 using Eolent.Kernel.Errors;
 using Eolent.Kernel.Manifests;
 using Eolent.Kernel.Modules;
+using Eolent.Kernel.Persistence;
 using Eolent.Kernel.Settings;
 using Eolent.Kernel.Tenants;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Eolent.Settings.Application;
 
@@ -30,9 +32,10 @@ public sealed class SettingsAdministration
     private readonly ISettings _settings;
     private readonly IModuleCatalog _modules;
     private readonly ITenantContext _tenant;
+    private readonly IConflictRetry? _retry;
 
     /// <summary>Creates the use cases.</summary>
-    public SettingsAdministration(ISettings settings, IModuleCatalog modules, ITenantContext tenant)
+    public SettingsAdministration(ISettings settings, IModuleCatalog modules, ITenantContext tenant, IConflictRetry? retry = null)
     {
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(modules);
@@ -40,6 +43,7 @@ public sealed class SettingsAdministration
         _settings = settings;
         _modules = modules;
         _tenant = tenant;
+        _retry = retry;
     }
 
     /// <summary>
@@ -82,7 +86,16 @@ public sealed class SettingsAdministration
     public async Task ClearAsync(string name, bool host, CancellationToken cancellationToken)
     {
         var setting = Find(name, host);
-        await _settings.RemoveAsync(setting.Name, Level(host), Context(host), cancellationToken).ConfigureAwait(false);
+        var level = Level(host);
+        var context = Context(host);
+        if (_retry is null)
+        {
+            await _settings.RemoveAsync(setting.Name, level, context, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        // Of two clears at once one finds the row gone when it saves. It has no precondition to fail, so it is run again and finds nothing to clear.
+        await _retry.RunAsync((services, token) => services.GetRequiredService<ISettings>().RemoveAsync(setting.Name, level, context, token), cancellationToken).ConfigureAwait(false);
     }
 
     private IEnumerable<ManifestSetting> Declared(bool host)

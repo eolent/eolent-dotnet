@@ -53,9 +53,15 @@ internal static class LineFingerprint
         DateOnly date => date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
         TimeOnly time => time.ToString("HH:mm:ss.ffffff", CultureInfo.InvariantCulture),
         byte[] bytes => Convert.ToHexStringLower(bytes),
-        JsonField json => Canonical(JsonDocument.Parse(json.Text).RootElement),
+        JsonField json => CanonicalOf(json),
         _ => Convert.ToString(value, CultureInfo.InvariantCulture) ?? string.Empty,
     };
+
+    private static string CanonicalOf(JsonField json)
+    {
+        using var document = JsonDocument.Parse(json.Text);
+        return Canonical(document.RootElement);
+    }
 
     private static string Canonical(JsonElement element) => element.ValueKind switch
     {
