@@ -143,6 +143,32 @@ internal abstract partial class SchemaReader(DbConnection connection, string sch
         }
 
         await ReadSharedKeysAsync(result, cancellationToken).ConfigureAwait(false);
+        await ReadVerboseNamesAsync(result, cancellationToken).ConfigureAwait(false);
+    }
+
+    // Django writes the name of each model into its permissions ("Can add itens venda"): the words of a table name that joins them.
+    private async Task ReadVerboseNamesAsync(DbSchema result, CancellationToken cancellationToken)
+    {
+        if (!result.Tables.Exists(static t => t.Name == "django_content_type") || !result.Tables.Exists(static t => t.Name == "auth_permission"))
+        {
+            return;
+        }
+
+        const string add = "Can add ";
+        var sql = "SELECT c.app_label, c.model, p.name FROM " + Table("django_content_type") + " c JOIN " + Table("auth_permission") + " p ON p.content_type_id = c.id WHERE p.codename = CONCAT('add_', c.model)";
+        List<(string App, string Model, string Name)> names = [];
+        if (!await TryAsync(async () => names = await QueryAsync(sql, r => (r.GetString(0), r.GetString(1), r.GetString(2)), cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false))
+        {
+            return;
+        }
+
+        foreach (var (app, model, name) in names.Where(static n => n.Name.StartsWith(add, StringComparison.Ordinal)))
+        {
+            if (result.Tables.Find(t => t.Name == app + "_" + model) is { } table)
+            {
+                table.VerboseName = name[add.Length..];
+            }
+        }
     }
 
     private bool TooLarge(DbTable table) => table.Rows >= 0 && table.Rows >= exactCountBelow;

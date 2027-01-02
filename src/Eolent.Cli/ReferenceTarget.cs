@@ -16,7 +16,8 @@ namespace Eolent.Cli;
 /// <param name="Display">The wire name of the field that names a row (<c>title</c>).</param>
 /// <param name="Module">The target's module where it is not the module of the referring entity (an imported reference): its Read permission is that module's.</param>
 /// <param name="Lookup">Whether the target is a lookup (a list a tenant manages): the form then offers a select of all its rows instead of a search.</param>
-internal sealed record ReferenceTarget(string Entity, string Plural, string ApiPath, string IdParam, string Display, bool Lookup = false, string? Module = null)
+/// <param name="Label">What the screens call one record of the target, where its name does not read well.</param>
+internal sealed record ReferenceTarget(string Entity, string Plural, string ApiPath, string IdParam, string Display, bool Lookup = false, string? Module = null, string? Label = null)
 {
     /// <summary>
     /// Checks that <paramref name="target"/> can be chosen from a picker and reads what the picker needs: an entity of the same module, whose list searches (<c>q</c>), with a definition.

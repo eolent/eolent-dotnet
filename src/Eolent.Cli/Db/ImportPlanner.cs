@@ -1157,6 +1157,10 @@ internal static class ImportPlanner
 
         var unheld = SettleReferences(report, input);
         SettleKeys(report);
+        // After the references are settled: a label is made from the property a column ends up with.
+        report.Labels = input.Previous is null
+            ? ImportLabels.Propose(report, schema, input.Description)
+            : ImportLabels.Merge(input.Previous, report, schema, input.Description);
 
         foreach (var entity in report.Usable().Where(e => e.Writing.Enabled))
         {
@@ -1174,6 +1178,10 @@ internal static class ImportPlanner
             problems.AddRange(properties.Select(p => $"{entity.Name}: two columns give the property {p}; rename one"));
         }
 
+        problems.AddRange((report.Labels?.Entities.SelectMany(static e => new[] { (e.Key, e.Value.One), (e.Key, e.Value.Many) }) ?? [])
+            .Concat(report.Labels?.Fields.Select(static f => (f.Key, f.Value)) ?? [])
+            .Where(static l => !ImportLabels.IsLabel(l.Item2))
+            .Select(static l => $"labels, {l.Item1}: a label is one line of at most 60 characters, without quotes, backslashes, braces, $ or < >"));
         problems.AddRange(ListedWithoutEntity(report, unheld));
         problems.AddRange(Unsortable(report));
         problems.AddRange(Cycles(report, auto, schema));
