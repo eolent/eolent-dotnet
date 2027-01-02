@@ -296,14 +296,14 @@ internal sealed partial record EntityDefinition(string Name, string Plural, IRea
     }
 
     private static string? SortProblem(EntityField f)
-        => f.IsSecret || f.Long ? $"\"{f.Name}\" cannot be sortable: a list is not sorted by a secret or by long text"
+        => f.IsSecret || f.IsJson || f.Long ? $"\"{f.Name}\" cannot be sortable: a list is not sorted by a secret, a JSON field or long text"
         : f.Type is FieldType.Bool or FieldType.Guid ? $"\"{f.Name}\" cannot be sortable: a yes-or-no or an id gives no order a person can use"
         : !f.Required ? $"\"{f.Name}\" cannot be sortable: a list pages by the value of its order, so every row needs one; add :required"
         : f.Type == FieldType.String && f.Length > MaxSortLength ? $"\"{f.Name}\" cannot be sortable: a text of more than {MaxSortLength} characters does not fit into a cursor"
         : null;
 
     private static string? FilterProblem(EntityField f)
-        => f.IsSecret || f.Long ? $"\"{f.Name}\" cannot be filterable: a list is not filtered by a secret or by long text"
+        => f.IsSecret || f.IsJson || f.Long ? $"\"{f.Name}\" cannot be filterable: a list is not filtered by a secret, a JSON field or long text"
         : f.Name is "SearchText" or "SortBy" or "Ascending" or "Deleted" ? $"\"{f.Name}\" cannot be filterable: the list has a parameter of that name; choose another name"
         : f.Type == FieldType.String && f.Length > MaxSortLength ? $"\"{f.Name}\" cannot be filterable: a text of more than {MaxSortLength} characters does not fit into an index"
         : null;

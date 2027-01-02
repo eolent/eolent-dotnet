@@ -363,16 +363,18 @@ public sealed class EntityAddTests : IDisposable
     }
 
     [Theory]
-    [InlineData("--sortable", "note", "cannot be sortable: a list is not sorted by a secret or by long text")]
-    [InlineData("--sortable", "apiToken", "cannot be sortable: a list is not sorted by a secret or by long text")]
+    [InlineData("--sortable", "note", "cannot be sortable: a list is not sorted by a secret, a JSON field or long text")]
+    [InlineData("--sortable", "apiToken", "cannot be sortable: a list is not sorted by a secret, a JSON field or long text")]
     [InlineData("--sortable", "done", "cannot be sortable: a yes-or-no or an id gives no order")]
     [InlineData("--sortable", "due", "add :required")]
     [InlineData("--filterable", "note", "cannot be filterable")]
+    [InlineData("--sortable", "terms", "a list is not sorted by a secret, a JSON field or long text")]
+    [InlineData("--filterable", "terms", "a list is not filtered by a secret, a JSON field or long text")]
     [InlineData("--filterable", "nothing", "names no field of the entity")]
     [InlineData("--filterable", "story", "does not fit into an index")]
     public async Task A_sort_or_filter_that_cannot_work_is_refused(string option, string field, string reason)
     {
-        Assert.Equal(2, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--field", "note:text", "--field", "apiToken:secret", "--field", "done:bool:required", "--field", "due:date", "--field", "story:string:600", option, field));
+        Assert.Equal(2, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--field", "note:text", "--field", "apiToken:secret", "--field", "done:bool:required", "--field", "due:date", "--field", "story:string:600", "--field", "terms:json:required", option, field));
         Assert.Contains(reason, _output.ToString(), StringComparison.Ordinal);
     }
 
