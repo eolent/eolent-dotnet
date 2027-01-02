@@ -354,7 +354,7 @@ public sealed class EntityAddTests : IDisposable
         var module = Path.Combine(_root, "src", "Acme.Billing");
         var endpoints = File.ReadAllText(Path.Combine(module, "Acme.Billing.Api", "CustomerEndpoints.cs"));
         Assert.Contains("Sortable = [\"createdAt\", \"name\", \"limit\", \"due\"],", endpoints, StringComparison.Ordinal);
-        var order = File.ReadAllText(Path.Combine(module, "Acme.Billing.Application", "ICustomerStore.cs"));
+        var order = File.ReadAllText(Path.Combine(module, "Acme.Billing.Application", "CustomerStore.cs"));
         Assert.Contains(".By(\"limit\", static e => e.Limit)", order, StringComparison.Ordinal);
         Assert.Contains(".ByOptional(\"due\", static e => e.Due)", order, StringComparison.Ordinal);
         Assert.Contains("new ListFilterSpec(\"since\", ListFilterType.Date, Range: true), new ListFilterSpec(\"code\", ListFilterType.Text)]", endpoints, StringComparison.Ordinal);
