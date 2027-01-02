@@ -60,7 +60,7 @@ internal sealed record LinesShape(string Prefix, string Module, string Parent, s
 /// The files of the lines of a record (hub ADR 0046, spec/lines.md; <c>entity add --lines-of</c>), as text: what the sample writes by hand in one file, split along the layers of a module. The record's own files are
 /// edited, not replaced (<c>LinesAdd.cs</c>). The computing function is in the Domain layer and is the one that both the save and the preview call.
 /// </summary>
-internal static class LinesGenerator
+internal static partial class LinesGenerator
 {
     private static readonly Regex ExtraBlankLines = new(@"\n([ \t]*\n)+(?=[ \t]*\n)|(?<=\{[ \t]*\n)([ \t]*\n)+|\n([ \t]*\n)+(?=[ \t]*\}|[ \t]*\)[;,]?[ \t]*\n)", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
@@ -77,6 +77,7 @@ internal static class LinesGenerator
             ($"{s.Ns}.Application/{s.Child}Rules.cs", Tidy(Rules(s))),
             ($"{s.Ns}.Application/{s.Child}Store.cs", Tidy(StoreInterface(s))),
             ($"{s.Ns}.Application/{s.Service}.cs", Tidy(ServiceFile(s))),
+            ($"{s.Ns}.Application/{s.Child}Service.cs", Tidy(LoadFile(s))),
             ($"{s.Ns}.Infrastructure/{s.Child}Store.cs", Tidy(Infrastructure(s))),
             ($"{s.Ns}.Api/{s.Parent}Lines.cs", Tidy(Endpoints(s))),
             ($"../../tests/{s.Ns}.Tests/{s.Parent}LinesTests.cs", Tidy(Tests(s))),

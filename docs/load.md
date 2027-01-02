@@ -37,6 +37,18 @@ A `--server` field that the mapping leaves out stays as a create would write it.
 
 `legacyId` is compared exactly on both databases: keys that differ only in case are two records. A generated `LegacyId` says so with `HasExactText()`, which gives the column a binary collation on SQL Server. One thing remains on SQL Server: two keys that differ only in spaces at their end count as one, and the second row is rejected as a duplicate.
 
+## Lines of a record
+
+The lines of a record (`entity add --lines-of`) are loaded by an entry of their own, one old row one line. `entity add --lines-of` writes their loading operation (`<Line>Service` with `Load<Line>`, for a load program only: no API has it), and `load add` writes the entry.
+
+- The mapping names the record in the id property of the line (`orderId`), with `ref` to the record's entity.
+- A line goes to the place of its `position` where the mapping fills one, else after the last line of its record, in the order of `key`.
+- The amounts and the record's total are computed from the stored lines by the function a save uses. Where the old data keeps a total of its own, compare it with a sum check on the record's total.
+- More lines than the limit are rejected (`Eolent.Validation.OutOfRange`), and so is a line that the old data moved to another record (`Eolent.Validation.Invalid`).
+- A line has no version: the load keeps a fingerprint of its stored values. A second run updates a line nobody changed, keeps a person's change and lists a deleted one. `--delete-gone` does not delete lines.
+
+Lines that an earlier release wrote have no loading operation: run the same `eolent entity add <Line> --module <Module> --lines-of <Record>` again, with the `--field` and `--total` of the first time. It adds what is missing and keeps the rest.
+
 ## Variables
 
 | Variable | What |

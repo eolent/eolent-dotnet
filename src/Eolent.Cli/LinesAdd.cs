@@ -148,6 +148,11 @@ public sealed partial class CliApp
             }
         }
 
+        if (name == parent + "Lines")
+        {
+            return $"{name} is the name of the files that save the lines of {parent}; choose another";
+        }
+
         var (total, totalProblem) = ParseTotal(args.Get("total"), fields);
         if (totalProblem is not null)
         {

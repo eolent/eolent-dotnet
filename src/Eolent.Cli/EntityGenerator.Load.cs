@@ -66,11 +66,11 @@ internal static partial class EntityGenerator
                 : $"request.{f.Name}{(f.Required && f.IsValue ? "!.Value" : string.Empty)}";
 
     // What a load gives the fields that only the module writes; one that it leaves out stays as a create would have it.
-    private static string ServerGiven(EntityDefinition entity, string source, string indent)
+    internal static string ServerGiven(EntityDefinition entity, string source, string indent)
         => string.Concat(entity.Fields.Where(static f => f.Server).Select(f => $"{indent}if ({source}.{f.Name} is {{ }} given{f.Name})\n{indent}{{\n{indent}    entity.{f.Name} = given{f.Name};\n{indent}}}\n\n"));
 
     // The validator covers only what a client sends.
-    private static string ServerChecks(EntityDefinition entity)
+    internal static string ServerChecks(EntityDefinition entity)
     {
         var checks = new StringBuilder();
         foreach (var f in entity.Fields.Where(static f => f.Server))

@@ -30,6 +30,9 @@ internal static partial class LoadAdd
 
         // The module has a loading operation: its request is Load{Name}, and these fields are that request's.
         public bool Loads { get; init; }
+
+        // The entity whose lines these are; null for any other.
+        public string? LinesOf { get; init; }
     }
 
     internal sealed record AppField(string Type, string Name)
@@ -663,7 +666,41 @@ internal static partial class LoadAdd
             }
         }
 
+        AddLines(src, found, unreadable);
         return (found, unreadable);
+    }
+
+    // The lines of a record have no Create record: the manifest names them, and what a load writes them with is their loading operation.
+    private static void AddLines(string src, List<AppEntity> found, List<Unreadable> unreadable)
+    {
+        foreach (var folder in Directory.EnumerateDirectories(src, "*.Application", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
+        {
+            var ns = Path.GetFileName(folder)[..^".Application".Length];
+            var module = ns[(ns.LastIndexOf('.') + 1)..];
+            var json = Path.Combine(Path.GetDirectoryName(folder)!, ns + ".Api", "module.json");
+            if (!File.Exists(json) || JsonNode.Parse(File.ReadAllText(json)) is not JsonObject manifest)
+            {
+                continue;
+            }
+
+            foreach (var entity in manifest["entities"] as JsonArray ?? [])
+            {
+                if (entity?["name"]?.GetValue<string>() is not { } name || entity["linesOf"]?.GetValue<string>() is not { } linesOf)
+                {
+                    continue;
+                }
+
+                var parent = linesOf[(linesOf.LastIndexOf('.') + 1)..];
+                if (LoadingFields(folder, name) is { } fields)
+                {
+                    found.Add(new AppEntity(module, name, ns, FixedValues(folder, name, fields)) { Manifest = (string?)manifest["name"] ?? module.ToLowerInvariant(), Loads = true, LinesOf = parent });
+                }
+                else
+                {
+                    unreadable.Add(new Unreadable(module, name, $"it is the lines of {parent} and has no loading operation: run `eolent entity add {name} --module {module} --lines-of {parent}` again, with the --field and --total of the first time, which adds it"));
+                }
+            }
+        }
     }
 
     // The create validator of a generated entity lists the values of a field as "{Name}Values".
@@ -673,7 +710,7 @@ internal static partial class LoadAdd
         foreach (var file in Directory.EnumerateFiles(folder, "*.cs", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
         {
             var code = WithoutComments(File.ReadAllText(file));
-            var at = Regex.Match(code, $@"\bclass\s+Create{Regex.Escape(name)}Validator\b", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+            var at = Regex.Match(code, $@"\bclass\s+(?:Create)?{Regex.Escape(name)}Validator\b", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
             if (!at.Success)
             {
                 continue;
@@ -995,6 +1032,11 @@ internal static partial class LoadAdd
             }
 
             entries.Add(new Entry(target, table.Table == from ? table : new ReportTable { Table = from, Columns = table.Columns }, key, fields));
+        }
+
+        foreach (var lines in entries.Select(static e => e.Target).Where(static t => t.LinesOf is not null).Distinct())
+        {
+            gaps.Add($"{lines.Module}.{lines.LinesOf}: what is computed from its lines, such as a total, is computed by the load as by a save and never taken from the old data. Where the old data keeps a total of its own, add a sum of that column against it to \"checks\".");
         }
 
         var ordered = Order(entries, out var later);
