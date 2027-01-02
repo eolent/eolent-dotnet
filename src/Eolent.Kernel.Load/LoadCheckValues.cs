@@ -242,8 +242,8 @@ public static partial class LoadRunner
                 for (var i = 0; i < part.Part.Numbers.Count; i++)
                 {
                     var number = part.Part.Numbers[i];
-                    // A member that no old item has is the module's own, as a field that the old row leaves empty.
-                    if (old.Count > 0 && !old.Any(item => item is JsonObject o && o[number] is not null))
+                    // A member that no old item has (or that the old row leaves empty) is the module's own, as a field that the old row leaves empty.
+                    if (!old.Any(item => item is JsonObject o && o[number] is not null))
                     {
                         continue;
                     }
