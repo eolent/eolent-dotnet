@@ -20,8 +20,12 @@ public sealed class JsonFieldTests
         Assert.True(field.IsAcceptable);
         Assert.Null(field.Check("/data"));
         var other = JsonField.Parse("""{"a":[1,1.5,9007199254740991,null,true,{}],"b":"ž \n \" 😀"}""");
+        // The texts differ, so the equality here is JsonElement.DeepEquals alone: it matches members by name, not by position.
+        Assert.NotEqual(field.Text, other.Text);
         Assert.Equal(field, other);
         Assert.Equal(field.GetHashCode(), other.GetHashCode());
+        Assert.NotEqual(JsonField.Parse("""{"a":1,"b":2}"""), JsonField.Parse("""{"b":1,"a":2}"""));
+        Assert.Equal(JsonField.Parse("""{"a":{"x":1,"y":[{"p":1,"q":2}]},"b":2}"""), JsonField.Parse("""{"b":2,"a":{"y":[{"q":2,"p":1}],"x":1}}"""));
         Assert.NotEqual(field, JsonField.Parse("{}"));
     }
 
