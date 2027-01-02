@@ -348,7 +348,7 @@ public sealed partial class CliApp
         AddLinesNote(session, moduleFolder, shape);
         // A repeat that changes nothing of the backend (to have the record's page written with its lines) has nothing to prove. The tests are left alone: what a person has added to the record since, such as
         // a number from a series, may fail tests that add its rows straight to the data layer, and would keep the page from being written. A run that stopped before the manifest had its operations runs them.
-        if (!session.ChangedFiles && File.ReadAllText(manifest).Contains($"\"{shape.ModuleKey}{shape.ParentPlural}Preview\"", StringComparison.Ordinal))
+        if (!session.Failed && !session.ChangedFiles && File.ReadAllText(manifest).Contains($"\"{shape.ModuleKey}{shape.ParentPlural}Preview\"", StringComparison.Ordinal))
         {
             session.Next.Add($"dotnet test tests/{ns}.Tests   (the lines were there already and nothing of the backend changed, so this command did not run the module's tests)");
         }
