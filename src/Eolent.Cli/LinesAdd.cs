@@ -346,13 +346,10 @@ public sealed partial class CliApp
         AddLinesDefinition(session, moduleFolder, shape);
         AddLinesToHistory(session, moduleFolder, shape, history);
         AddLinesNote(session, moduleFolder, shape);
-        // A repeat that changes nothing of the backend (to have the record's page written with its lines) has nothing to prove. The tests are left alone: what a person has added to the record since, such as
-        // a number from a series, may fail tests that add its rows straight to the data layer, and would keep the page from being written. A run that stopped before the manifest had its operations runs them.
-        if (!session.Failed && !session.ChangedFiles && File.ReadAllText(manifest).Contains($"\"{shape.ModuleKey}{shape.ParentPlural}Preview\"", StringComparison.Ordinal))
-        {
-            session.Next.Add($"dotnet test tests/{ns}.Tests   (the lines were there already and nothing of the backend changed, so this command did not run the module's tests)");
-        }
-        else
+        // A repeat that changes nothing of the backend is run to have the record's page written with its lines. The page does not wait for the tests then: what a person has added to the record since, such as a number from a series,
+        // may fail tests that add its rows straight to the data layer. They still run, after the screens, and fail the command. A run that stopped before the manifest had its operations is not such a repeat.
+        var nothingChanged = !session.Failed && !session.ChangedFiles && File.ReadAllText(manifest).Contains($"\"{shape.ModuleKey}{shape.ParentPlural}Preview\"", StringComparison.Ordinal);
+        if (!nothingChanged)
         {
             await RunModuleTestsAsync(session, root, ns).ConfigureAwait(false);
         }
@@ -361,6 +358,16 @@ public sealed partial class CliApp
         {
             session.Next.Add($"eolent migrations add Add{name}   (the table of the lines{(total is null ? string.Empty : $", and the column {total.Name} of {parent}: rows that are there start at 0")})");
             await AddLinesScreensAsync(session, root, web, moduleFolder, shape).ConfigureAwait(false);
+        }
+
+        if (nothingChanged)
+        {
+            var written = !session.Failed;
+            await RunModuleTestsAsync(session, root, ns).ConfigureAwait(false);
+            if (written && session.Failed)
+            {
+                session.Hint("Nothing of the backend changed in this run, and the screens were dealt with before the tests: what fails was there before.");
+            }
         }
 
         return null;

@@ -217,7 +217,7 @@ public sealed class LinesAddTests : IDisposable
     }
 
     [Fact]
-    public async Task A_repeat_that_changes_nothing_of_the_backend_writes_the_page_without_running_the_tests()
+    public async Task A_repeat_that_changes_nothing_of_the_backend_writes_the_page_before_the_tests()
     {
         Assert.Equal(0, await RunAsync("entity", "add", "Invoice", "--module", "Billing", "--field", "title:string:required"));
         WebProject();
@@ -236,9 +236,14 @@ public sealed class LinesAddTests : IDisposable
         File.WriteAllText(manifest, json.ToJsonString());
 
         Assert.Equal(0, await RunLinesWithScreensAsync());
-        Assert.DoesNotContain(_runner.Commands, static c => c.Contains("dotnet", StringComparison.Ordinal));
+        var screens = _runner.Commands.FindIndex(static c => c.Contains("screens --definition", StringComparison.Ordinal));
+        Assert.InRange(screens, 0, _runner.Commands.FindIndex(static c => c.Contains("dotnet test ", StringComparison.Ordinal)) - 1);
+
+        // Tests that fail then are said to fail, and the screens are written all the same.
+        _runner.Results.Enqueue((1, "a test failed"));
+        Assert.NotEqual(0, await RunLinesWithScreensAsync());
         Assert.Contains(_runner.Commands, static c => c.Contains("screens --definition", StringComparison.Ordinal));
-        Assert.Contains("did not run the module's tests", _output.ToString(), StringComparison.Ordinal);
+        Assert.Contains("what fails was there before", _output.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]
