@@ -43,7 +43,7 @@ public sealed class LoadCheckRequest
 /// <summary>One group of a check in code: the old value and the new one. A difference is judged like that of any check.</summary>
 public sealed record LoadCheckSum(string? Group, decimal Source, decimal Target);
 
-internal sealed record LoadSpecialCheck(string Id, Func<IServiceProvider, ILoadSnapshot, CancellationToken, Task<IReadOnlyList<LoadCheckSum>>> Run);
+internal sealed record LoadSpecialCheck(string Id, Func<IServiceProvider, ILoadSnapshot, CancellationToken, Task<IReadOnlyList<LoadCheckSum>>> Run, IReadOnlyList<string> Compares);
 
 /// <summary>Registers checks that a mapping cannot say.</summary>
 public static class LoadCheckServiceCollectionExtensions
@@ -51,11 +51,18 @@ public static class LoadCheckServiceCollectionExtensions
     /// <summary>
     /// Adds a check in code, such as a stored balance of the old system against a computed one (spec/load.md section 12.2). It gets services of the tenant that was loaded and the old system; it reads both and writes nothing.
     /// </summary>
-    public static IServiceCollection AddEolentLoadCheck(this IServiceCollection services, string id, Func<IServiceProvider, ILoadSnapshot, CancellationToken, Task<IReadOnlyList<LoadCheckSum>>> check)
+    /// <param name="services">The services of the load program.</param>
+    /// <param name="id">The name of the check in the report.</param>
+    /// <param name="check">The check.</param>
+    /// <param name="compares">
+    /// The entities (<c>Module.Entity</c>) whose values the check compares. An entity that the mapping loads and that neither this nor a check of the mapping names is compared by its rows and numbers alone, and the report says so.
+    /// </param>
+    public static IServiceCollection AddEolentLoadCheck(
+        this IServiceCollection services, string id, Func<IServiceProvider, ILoadSnapshot, CancellationToken, Task<IReadOnlyList<LoadCheckSum>>> check, IReadOnlyList<string>? compares = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(id);
         ArgumentNullException.ThrowIfNull(check);
-        return services.AddSingleton(new LoadSpecialCheck(id, check));
+        return services.AddSingleton(new LoadSpecialCheck(id, check, compares ?? []));
     }
 }
 
@@ -142,6 +149,9 @@ public static partial class LoadRunner
                     }
                 }
 
+                var (uncheckedSums, notCompared) = await CompareUncheckedAsync(snapshot, db, lookup, plan, request.Mapping, services.GetServices<LoadSpecialCheck>(), lines, accepted, cancellationToken).ConfigureAwait(false);
+                sums.AddRange(uncheckedSums);
+
                 var rejected = lines.Where(static l => l.Kind == "rejected").Select(l => accepted.Judge(l.Entity, l.LegacyId, l.Field.Length == 0 ? null : l.Field, l.Code)).ToList();
                 var conflicts = lines.Where(static l => l.Kind == "conflict").Select(l => accepted.Judge(l.Entity, l.LegacyId)).ToList();
                 var prefix = source + ":";
@@ -185,6 +195,7 @@ public static partial class LoadRunner
                     Conflicts = conflicts,
                     Listed = [.. lines.Where(static l => l.Kind == "listed").Select(static l => new LoadReportListed(l.Entity, l.LegacyId, l.Code)).Concat(accepted.Unused())],
                     ChangedValues = outcome.ChangedValues,
+                    NotCompared = notCompared,
                     Unloaded = [.. unloaded.Where(static u => u.Value > 0).Select(static u => new LoadReportUnloaded(u.Key, u.Value))],
                     Samples = await SampleAsync(snapshot, db, lookup, plan, request.Mapping, cancellationToken).ConfigureAwait(false),
                 };

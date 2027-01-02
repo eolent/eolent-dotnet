@@ -91,6 +91,7 @@ public abstract partial class LoadContract
 
         Assert.Equal(0, check.Exit);
         Assert.Contains("declares no checks of its own", check.Output, StringComparison.Ordinal);
+        Assert.Contains("Not compared by a check:", check.Output, StringComparison.Ordinal);
     }
 
     [Fact]

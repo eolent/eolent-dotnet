@@ -50,6 +50,9 @@ public sealed class LoadReport
     /// <summary>The checks, group by group.</summary>
     public required IReadOnlyList<LoadReportSum> Sums { get; init; }
 
+    /// <summary>The entities that no check names: of their data only the rows and the numbers named here were compared.</summary>
+    public required IReadOnlyList<LoadReportNotCompared> NotCompared { get; init; }
+
     /// <summary>The rows that were not loaded.</summary>
     public required IReadOnlyList<LoadReportRow> Rejected { get; init; }
 
@@ -97,6 +100,15 @@ public sealed record LoadReportCounts(string Entity, string Table, int Read, int
 /// record of their own, with a minus.
 /// </summary>
 public sealed record LoadReportSum(string Check, string? Group, string Source, string Target, string Difference, bool Accepted, string? Reason = null, string? Expected = null, string Merged = "0");
+
+/// <summary>An entity that no check names (spec/load.md section 12.2), with the fields whose sums were compared all the same.</summary>
+public sealed record LoadReportNotCompared(string Entity, IReadOnlyList<string> Summed)
+{
+    // What a person is told of it.
+    internal string Said => Summed.Count == 0
+        ? $"No check compares {Entity}: only that its old rows have records was compared, none of its values."
+        : $"No check compares {Entity}: only that its old rows have records and the sums of {string.Join(", ", Summed)} were compared, no other value.";
+}
 
 /// <summary>A row that was not loaded.</summary>
 public sealed record LoadReportRow(string Entity, string LegacyId, string? Field, string Code, bool Accepted, string? Reason = null);

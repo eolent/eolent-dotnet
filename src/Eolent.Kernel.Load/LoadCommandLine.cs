@@ -247,7 +247,10 @@ public static class LoadCommandLine
                     },
                     cancellationToken).ConfigureAwait(false);
                 var passed = report.Verdict == "passed";
-                var lines = new List<string> { passed ? "PASSED: the old and the new data agree." : "NOT PASSED: the old and the new data do not agree yet.", report.HoldsIf };
+                var verdict = !passed ? "NOT PASSED: the old and the new data do not agree yet."
+                    : report.NotCompared.Count == 0 ? "PASSED: the old and the new data agree."
+                    : $"PASSED: what was compared agrees. Not compared by a check: {string.Join(", ", report.NotCompared.Select(static n => n.Entity))}.";
+                var lines = new List<string> { verdict, report.HoldsIf };
                 lines.AddRange(report.Sums.Where(static s => !s.Accepted && s.Difference != "0").Select(static s =>
                     $"  {s.Check}{(s.Group is null ? string.Empty : " " + s.Group)}: old {s.Source}, new {s.Target}, difference {s.Difference}{(s.Merged == "0" ? string.Empty : $" ({s.Merged} of it from merged rows)")}"));
                 lines.Add($"  rejected rows not accepted: {report.Rejected.Count(static r => !r.Accepted)}; conflicts not accepted: {report.Conflicts.Count(static c => !c.Accepted)}");
@@ -255,10 +258,8 @@ public static class LoadCommandLine
                 {
                     lines.Add("The mapping declares no checks of its own: no count and no sum was compared by it.");
                 }
-                else if (mapping.Entities.Select(static e => e.Target).Except(mapping.Checks.Select(static c => c.Target.Entity), StringComparer.Ordinal).ToList() is { Count: > 0 } uncompared)
-                {
-                    lines.Add($"No check of the mapping names {string.Join(", ", uncompared)}: no count and no sum of it was compared. Add one to \"checks\".");
-                }
+
+                lines.AddRange(report.NotCompared.Select(static n => n.Said + " Add a check to \"checks\"."));
 
                 if (!command.DryRun)
                 {
@@ -266,7 +267,7 @@ public static class LoadCommandLine
                 }
 
                 // The whole report is in the files; the answer says the verdict and the numbers.
-                return (passed, new { report.Verdict, report.HoldsIf, report.Sums, rejected = report.Rejected.Count, conflicts = report.Conflicts.Count, noChecks = mapping.Checks.Count == 0 }, string.Join('\n', lines));
+                return (passed, new { report.Verdict, report.HoldsIf, report.Sums, rejected = report.Rejected.Count, conflicts = report.Conflicts.Count, noChecks = mapping.Checks.Count == 0, report.NotCompared }, string.Join('\n', lines));
             }
 
             default:
