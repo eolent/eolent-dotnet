@@ -4,6 +4,7 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ## Unreleased
 
+- **Fixed: what a trial on an existing database found (`db import`, `load add`).** A names file given to both commands no longer makes `load add` write an entry and its checks twice where a table lies under several entities. `db import` now says a `sortBy` on a column that may be empty as a problem of the report, as `--generate` refuses it. A reference to a record over several tables has the record's name: it is a column of the list and can be filtered by.
 - **Fixed: two clears of one setting at once.** The second `DELETE` of a setting could answer `412 Eolent.PreconditionFailed`, although the operation has no precondition; it now answers `204`.
 - **`load check` refuses a check in code that compares an unknown entity** (hub `spec/load.md` section 12.2): a name in `compares` that no installed module declares was ignored without a word.
 - **The lines of a record can be loaded.** `entity add --lines-of` writes a loading operation for the lines, and `load add` writes their writer, mapping entry and checks. Totals are computed as by a save, and a second run keeps what a person changed. **Upgrade:** for lines generated before, run the same `entity add --lines-of` command again.

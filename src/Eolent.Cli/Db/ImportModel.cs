@@ -176,6 +176,11 @@ internal static class ImportModel
             throw new ImportException(listed);
         }
 
+        if (ImportPlanner.Unsortable(report).FirstOrDefault() is { } unsortable)
+        {
+            throw new ImportException(unsortable);
+        }
+
         var entities = report.Usable().ToList();
         var writable = entities.Where(e => e.Writing.Enabled && !e.RootOnly && !ImportPlanner.AgainstWriting(report, e).Any()).ToList();
         var written = writable.SelectMany(static e => e.AllTables()).ToHashSet(StringComparer.Ordinal);
@@ -330,16 +335,12 @@ internal static class ImportModel
                 else
                 {
                     // Every table of a record has the root's key, so a reference to a part is one to the root.
-                    var root = all.FirstOrDefault(e => e.AllTables().Contains(source.References.Table))?.Root;
-                    if (root is null)
+                    if (ImportPlanner.Referred(all, source.References.Table) is not { } named)
                     {
                         continue;
                     }
 
-                    // The entity the reference names: the one the referred table is a required part of, else the read-only one over the root (every row), else the first over the root.
-                    var named = all.FirstOrDefault(e => e.RequiredParts.Contains(source.References.Table))
-                        ?? all.Where(e => e.Root == root).OrderByDescending(static e => e.RootOnly).First();
-                    references.Add(new GenReference(property, alias, tables[root], null, named.Name));
+                    references.Add(new GenReference(property, alias, tables[named.Root], null, named.Name));
                 }
 
                 properties.Add(property);
