@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 
 namespace Eolent.Cli.Tests;
@@ -780,6 +781,9 @@ public sealed class EntityAddTests : IDisposable
 
         Assert.Contains("public decimal? Limit { get; set; }", File.ReadAllText(Path.Combine(module, "Acme.Billing.Domain", "Customer.cs")), StringComparison.Ordinal);
         Assert.Contains("HasPrecision(18, 2)", File.ReadAllText(Path.Combine(module, "Acme.Billing.Infrastructure", "CustomerStore.cs")), StringComparison.Ordinal);
+        var rules = File.ReadAllText(Path.Combine(module, "Acme.Billing.Application", "CustomerRules.cs"));
+        // Create and update both refuse more decimals than the column keeps, which would otherwise be rounded without a word.
+        Assert.Equal(2, Regex.Count(rules, @"decimal\.Round\(v\.Value, 2\) == v\.Value"));
         Assert.Contains("RequirePermission(\"Billing.Customers.Create\")", File.ReadAllText(Path.Combine(module, "Acme.Billing.Api", "CustomerEndpoints.cs")), StringComparison.Ordinal);
         Assert.Contains("IModuleModel, CustomerModel>", File.ReadAllText(Api("BillingModule.cs")), StringComparison.Ordinal);
         Assert.Contains("endpoints.MapCustomerOperations();", File.ReadAllText(Api("BillingEndpoints.cs")), StringComparison.Ordinal);

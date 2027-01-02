@@ -4,6 +4,7 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ## Unreleased
 
+- **Fixed: a decimal with more places than its field was accepted and rounded without a word.** A generated create, update or import took `3.333333` for a field of 2 places, the database stored `3.33`, and the answer of a create showed `3.333333`. The generated rules now refuse it (`Eolent.Validation.Invalid`), as the lines of a record and the Kotlin implementation already did. **Upgrade:** for an entity generated before, add to both validators of its `<Entity>Rules.cs`, for each decimal field: `RuleFor(static e => e.Price).Must(static v => v is null || decimal.Round(v.Value, 2) == v.Value);` with the field's scale.
 - **Fixed: what a trial on an existing database found (`db import`, `load add`).** A names file given to both commands no longer makes `load add` write an entry and its checks twice where a table lies under several entities. `db import` now says a `sortBy` on a column that may be empty as a problem of the report, as `--generate` refuses it. A reference to a record over several tables has the record's name: it is a column of the list and can be filtered by.
 - **Fixed: two clears of one setting at once.** The second `DELETE` of a setting could answer `412 Eolent.PreconditionFailed`, although the operation has no precondition; it now answers `204`.
 - **`load check` refuses a check in code that compares an unknown entity** (hub `spec/load.md` section 12.2): a name in `compares` that no installed module declares was ignored without a word.
