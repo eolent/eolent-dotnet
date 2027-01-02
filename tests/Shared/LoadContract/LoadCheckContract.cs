@@ -379,6 +379,25 @@ public abstract partial class LoadContract
     }
 
     [Fact]
+    public async Task A_text_that_the_module_stores_in_another_form_is_compared_in_that_form()
+    {
+        await using var host = await HostAsync();
+        Write("clients", Clients());
+        Write("bills", Bills());
+        await RunAsync(host, mapping: Unnamed);
+        // The old row writes the same number with punctuation, which the writer says the module does not keep.
+        var bills = Bills();
+        bills[0]["no"] = string.Join('.', bills[0]["no"]!.ToString()!.ToCharArray());
+        Write("bills", bills);
+
+        var report = await CheckAsync(host, Unnamed);
+
+        Assert.Equal("passed", report.Verdict);
+        var sum = Assert.Single(report.Sums, static s => s.Check == "values:Sales.Invoice.number");
+        Assert.Equal(("30", "30"), (sum.Source, sum.Target));
+    }
+
+    [Fact]
     public async Task An_entity_that_a_check_in_code_says_it_compares_is_not_listed()
     {
         await using var host = await HostAsync(configure: static services => services.AddEolentLoadCheck("Bills", static (_, _, _) => Task.FromResult<IReadOnlyList<LoadCheckSum>>([]), ["Sales.Invoice"]));

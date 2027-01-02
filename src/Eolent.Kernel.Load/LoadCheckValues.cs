@@ -174,6 +174,11 @@ public static partial class LoadRunner
                     continue;
                 }
 
+                if (old is string text && writer.AsStored.TryGetValue(name, out var stored))
+                {
+                    old = stored(text);
+                }
+
                 comparison.Compared++;
                 if (SameValue(old, now))
                 {

@@ -292,7 +292,7 @@ internal static class SalesWriters
                 return Task.CompletedTask;
             },
         });
-        services.AddEolentLoadWriter(new LoadWriter<CreateInvoice> { Module = "sales", Entity = "Invoice", RecordType = typeof(Invoice), MayMark = ["Sales.Invoices.NegativeTotal", "Sales.Invoices.CustomerErased"], ResolvesErased = resolvesErased ? ["customerId"] : [], MayLeaveOut = ["Sales.Invoices.NothingToBill"], Create = CreateInvoiceAsync, Delete = deletesInvoices ? DeleteInvoiceAsync : null });
+        services.AddEolentLoadWriter(new LoadWriter<CreateInvoice> { Module = "sales", Entity = "Invoice", RecordType = typeof(Invoice), AsStored = new Dictionary<string, Func<string, string>> { ["number"] = static number => number.Replace(".", string.Empty, StringComparison.Ordinal) }, MayMark = ["Sales.Invoices.NegativeTotal", "Sales.Invoices.CustomerErased"], ResolvesErased = resolvesErased ? ["customerId"] : [], MayLeaveOut = ["Sales.Invoices.NothingToBill"], Create = CreateInvoiceAsync, Delete = deletesInvoices ? DeleteInvoiceAsync : null });
         services.AddEolentLoadWriter(new LoadWriter<CreateDeal> { Module = "sales", Entity = "Deal", RecordType = typeof(Deal), Create = CreateDealAsync, Delete = DeleteDealAsync });
         services.AddEolentLoadWriter(new LoadWriter<CreateProject>
         {

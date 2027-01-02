@@ -124,6 +124,12 @@ public abstract class LoadWriter
     /// </summary>
     public IReadOnlyDictionary<string, Func<object, object?>> Stored { get; init; } = new Dictionary<string, Func<object, object?>>(StringComparer.Ordinal);
 
+    /// <summary>
+    /// How the module stores a text that it does not keep as it is given, by the name of the field: a number without its punctuation, an address in lower case. <c>load check</c> applies it to the text of the old row before
+    /// it compares it with the record's (spec/load.md section 12.2).
+    /// </summary>
+    public IReadOnlyDictionary<string, Func<string, string>> AsStored { get; init; } = new Dictionary<string, Func<string, string>>(StringComparer.Ordinal);
+
     /// <summary>The values of the request that are kept in other tables, such as the lines of a document, which <c>load check</c> reads back and adds up (spec/load.md section 12.2).</summary>
     public IReadOnlyList<LoadPart> Parts { get; init; } = [];
 
