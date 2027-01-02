@@ -1182,6 +1182,8 @@ internal static class ImportPlanner
             .Concat(report.Labels?.Fields.Select(static f => (f.Key, f.Value)) ?? [])
             .Where(static l => !ImportLabels.IsLabel(l.Item2))
             .Select(static l => $"labels, {l.Item1}: a label is one line of at most 60 characters, without quotes, backslashes, braces, $ or < >"));
+        problems.AddRange(ImportLabels.Unfit(report, input.Description)
+            .Select(static name => $"labels, names file, {name}: a label is one line of at most 60 characters, without quotes, backslashes, braces, $ or < >"));
         problems.AddRange(ListedWithoutEntity(report, unheld));
         problems.AddRange(Unsortable(report));
         problems.AddRange(Cycles(report, auto, schema));
