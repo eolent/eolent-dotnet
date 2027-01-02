@@ -50,7 +50,13 @@ internal static class LoadReportHtml
             .Append("<title>Load report</title><style>body{font-family:sans-serif;margin:2em}table{border-collapse:collapse;margin:0 0 1.5em}th,td{border:1px solid #999;padding:.2em .5em;text-align:left;vertical-align:top}")
             .Append(".failed{color:#a00}.passed{color:#060}tr{page-break-inside:avoid}.sign{margin-top:4em}</style></head><body>\n");
         var passed = report.Verdict == "passed";
-        page.Append(CultureInfo.InvariantCulture, $"<h1 class=\"{report.Verdict}\">{(passed ? "PASSED: the old and the new data agree" : "NOT PASSED: the old and the new data do not agree yet")}</h1>\n");
+        var heading = !passed ? "NOT PASSED: the old and the new data do not agree yet" : report.NotCompared.Count == 0 ? "PASSED: the old and the new data agree" : "PASSED: what was compared agrees";
+        page.Append(CultureInfo.InvariantCulture, $"<h1 class=\"{report.Verdict}\">{heading}</h1>\n");
+        foreach (var entity in report.NotCompared)
+        {
+            page.Append("<p><strong>").Append(WebUtility.HtmlEncode(entity.Said)).Append("</strong></p>\n");
+        }
+
         page.Append(CultureInfo.InvariantCulture, $"<p><strong>{report.HoldsIf}</strong></p>\n");
         page.Append("<p><strong>This report holds personal data.</strong> Keep it where only those who need it can read it.</p>\n");
         Table(page, "What was compared", ["", ""],

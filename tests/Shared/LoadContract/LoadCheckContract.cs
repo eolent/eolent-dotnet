@@ -305,6 +305,68 @@ public abstract partial class LoadContract
         Assert.Equal("42", await NextNumberAsync(host));
     }
 
+    // Checks of the customers only, as a person leaves an entry of an add-on that they wrote by hand: the invoices are named by none.
+    private static readonly string Unnamed = Checked[..Checked.IndexOf("\"checks\"", StringComparison.Ordinal)].Replace("""{ "sum": ["net", "tax"] }""", """{ "column": "net" }""", StringComparison.Ordinal)
+        + """ "checks": [ { "id": "Customers", "kind": "count", "table": "clients", "target": { "entity": "Sales.Customer" } } ] }""";
+
+    [Fact]
+    public async Task An_entity_that_no_check_names_is_compared_by_its_rows_and_numbers_and_the_report_says_so()
+    {
+        await using var host = await HostAsync();
+        Write("clients", Clients());
+        Write("bills", Bills());
+        await RunAsync(host, mapping: Unnamed);
+        var folder = Path.Combine(_folder, "unnamed");
+
+        var report = await CheckAsync(host, Unnamed, folder: folder);
+
+        Assert.Equal("passed", report.Verdict);
+        var entity = Assert.Single(report.NotCompared);
+        Assert.Equal("Sales.Invoice", entity.Entity);
+        Assert.Equal(["total"], entity.Summed);
+        Assert.Equal(["Customers 25 25", "rows:Sales.Invoice 30 30", "sum:Sales.Invoice.total 3480 3480"], report.Sums.Select(static s => $"{s.Check} {s.Source} {s.Target}"));
+        var html = await File.ReadAllTextAsync(Path.Combine(folder, "report.html"));
+        Assert.Contains("PASSED: what was compared agrees", html, StringComparison.Ordinal);
+        Assert.Contains("No check compares Sales.Invoice", html, StringComparison.Ordinal);
+        using var json = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(folder, "report.json")));
+        Assert.Equal("Sales.Invoice", json.RootElement.GetProperty("notCompared")[0].GetProperty("entity").GetString());
+    }
+
+    [Fact]
+    public async Task A_row_without_a_record_of_an_entity_that_no_check_names_fails_until_it_is_accepted()
+    {
+        await using var host = await HostAsync();
+        Write("clients", Clients());
+        Write("bills", Bills());
+        await RunAsync(host, mapping: Unnamed);
+        // A bill that came after the run.
+        Write("bills", Bills(Invoices + 1));
+
+        var report = await CheckAsync(host, Unnamed);
+
+        Assert.Equal("failed", report.Verdict);
+        Assert.Equal(["rows:Sales.Invoice  31 30 -1 False", "sum:Sales.Invoice.total  3611.5 3480 -131.5 False"], Differences(report));
+
+        var accepted = Acceptance(
+            new { check = "rows:Sales.Invoice", difference = "-1", reason = "entered after the switch" },
+            new { check = "sum:Sales.Invoice.total", difference = "-131.5", reason = "entered after the switch" });
+        Assert.Equal("passed", (await CheckAsync(host, Unnamed, accepted)).Verdict);
+    }
+
+    [Fact]
+    public async Task An_entity_that_a_check_in_code_says_it_compares_is_not_listed()
+    {
+        await using var host = await HostAsync(configure: static services => services.AddEolentLoadCheck("Bills", static (_, _, _) => Task.FromResult<IReadOnlyList<LoadCheckSum>>([]), ["Sales.Invoice"]));
+        Write("clients", Clients());
+        Write("bills", Bills());
+        await RunAsync(host, mapping: Unnamed);
+
+        var report = await CheckAsync(host, Unnamed);
+
+        Assert.Empty(report.NotCompared);
+        Assert.Equal(["Customers"], report.Sums.Select(static s => s.Check));
+    }
+
     [Fact]
     public async Task A_check_in_code_is_judged_like_any_other()
     {
