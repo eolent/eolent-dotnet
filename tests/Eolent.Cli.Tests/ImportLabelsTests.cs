@@ -70,9 +70,9 @@ public sealed class ImportLabelsTests
     {
         var schema = Schema(("orders", "name"));
         schema.Tables[0].VerboseName = "purchase";
-        var first = ImportPlanner.Plan(new PlanInput("Sales", schema, Described("Sales order", "Title"), null, null, None));
+        var first = ImportPlanner.Plan(new PlanInput("Sales", schema, null, null, Described("Sales order", "Title"), None));
 
-        var again = ImportPlanner.Plan(new PlanInput("Sales", schema, Described("Customer order", "Subject"), first, null, None));
+        var again = ImportPlanner.Plan(new PlanInput("Sales", schema, null, first, Described("Customer order", "Subject"), None));
 
         var entity = Assert.Single(again.Labels!.Entities).Value;
         Assert.Equal(("Customer order", "Customer orders"), (entity.One, entity.Many));
@@ -88,10 +88,10 @@ public sealed class ImportLabelsTests
     public void An_apostrophe_is_written_as_the_typographic_one()
     {
         var schema = Schema(("orders", "name"));
-        var first = ImportPlanner.Plan(new PlanInput("Sales", schema, Described("Bon d'achat", "Nom"), null, null, None));
+        var first = ImportPlanner.Plan(new PlanInput("Sales", schema, null, null, Described("Bon d'achat", "Nom"), None));
         first.Labels!.Fields["orders.name"] = "Nom de l'article";
 
-        var again = ImportPlanner.Plan(new PlanInput("Sales", schema, Described("Bon d'achat", "Nom"), first, null, None));
+        var again = ImportPlanner.Plan(new PlanInput("Sales", schema, null, first, Described("Bon d'achat", "Nom"), None));
 
         Assert.Equal("Bon d’achat", Assert.Single(again.Labels!.Entities).Value.One);
         Assert.Equal("Nom de l’article", again.Labels.Fields["orders.name"]);
