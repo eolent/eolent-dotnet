@@ -928,6 +928,11 @@ internal static partial class LoadAdd
                     continue;
                 }
 
+                if (entity.RequiredParts.Count > 0 || entity.OptionalParts.Count > 0)
+                {
+                    gaps.Add($"{target.Full}: the record lies over several tables; only {table.Table} is mapped. Add a \"join\" for the others.");
+                }
+
                 // Several entities of a report may lie over one table: two of one name would write its entry twice.
                 if (chosen.Exists(c => c.Target == target && c.Table == table))
                 {
@@ -936,10 +941,6 @@ internal static partial class LoadAdd
 
                 targets[(report.Module, table.Table)] = target;
                 chosen.Add((report, entity, table, target));
-                if (entity.RequiredParts.Count > 0 || entity.OptionalParts.Count > 0)
-                {
-                    gaps.Add($"{target.Full}: the record lies over several tables; only {table.Table} is mapped. Add a \"join\" for the others.");
-                }
             }
 
             gaps.AddRange(report.Tables.Where(static t => t.Decision != "import").Select(static t => $"table {t.Table} is not loaded: the report skips it{(t.Reason is null ? "" : " (" + t.Reason + ")")}."));
