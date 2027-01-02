@@ -66,6 +66,45 @@ public sealed class ImportLabelsTests
     }
 
     [Fact]
+    public void A_label_of_the_names_file_or_the_database_follows_its_source()
+    {
+        var schema = Schema(("orders", "name"));
+        schema.Tables[0].VerboseName = "purchase";
+        var first = ImportPlanner.Plan(new PlanInput("Sales", schema, Described("Sales order", "Title"), null, null, None));
+
+        var again = ImportPlanner.Plan(new PlanInput("Sales", schema, Described("Customer order", "Subject"), first, null, None));
+
+        var entity = Assert.Single(again.Labels!.Entities).Value;
+        Assert.Equal(("Customer order", "Customer orders"), (entity.One, entity.Many));
+        Assert.Equal("Subject", again.Labels.Fields["orders.name"]);
+
+        var without = ImportPlanner.Plan(new PlanInput("Sales", schema, null, again, null, None)).Labels!;
+
+        Assert.Equal("Purchase", Assert.Single(without.Entities).Value.One);
+        Assert.Equal("Name", without.Fields["orders.name"]);
+    }
+
+    [Fact]
+    public void An_apostrophe_is_written_as_the_typographic_one()
+    {
+        var schema = Schema(("orders", "name"));
+        var first = ImportPlanner.Plan(new PlanInput("Sales", schema, Described("Bon d'achat", "Nom"), null, null, None));
+        first.Labels!.Fields["orders.name"] = "Nom de l'article";
+
+        var again = ImportPlanner.Plan(new PlanInput("Sales", schema, Described("Bon d'achat", "Nom"), first, null, None));
+
+        Assert.Equal("Bon d’achat", Assert.Single(again.Labels!.Entities).Value.One);
+        Assert.Equal("Nom de l’article", again.Labels.Fields["orders.name"]);
+        Assert.DoesNotContain(again.Problems, static p => p.StartsWith("labels", StringComparison.Ordinal));
+    }
+
+    private static ImportDescription Described(string entity, string column)
+        => new()
+        {
+            Tables = { ["orders"] = new TableDescription { Label = entity, Columns = { ["name"] = new ColumnDescription { Label = column } } } },
+        };
+
+    [Fact]
     public void A_label_that_would_end_a_text_of_the_screens_is_a_problem()
     {
         var schema = Schema(("orders", "name"));

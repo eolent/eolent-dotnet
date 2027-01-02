@@ -167,6 +167,18 @@ internal sealed class ReportLabels
 
     /// <summary>By <c>table.column</c>: what the field is called.</summary>
     public SortedDictionary<string, string> Fields { get; set; } = new(System.StringComparer.Ordinal);
+
+    /// <summary>Eolent's own note of what the names file or the database said, as proposed last; null where nothing did.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ReportGiven? Given { get; set; }
+}
+
+/// <summary>The proposals that did not come from the words of the names, by the keys of <see cref="ReportLabels"/>.</summary>
+internal sealed class ReportGiven
+{
+    public SortedDictionary<string, ReportEntityLabel> Entities { get; set; } = new(System.StringComparer.Ordinal);
+
+    public SortedDictionary<string, string> Fields { get; set; } = new(System.StringComparer.Ordinal);
 }
 
 internal sealed class ReportEntityLabel

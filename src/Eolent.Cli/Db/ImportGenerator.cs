@@ -673,7 +673,7 @@ internal static class ImportGenerator
 
             var target = module.Entities.First(e => e.Name == reference.Entity);
             targets[reference.Property.Name] = new ReferenceTarget(target.Name, target.Plural, ApiRoute.SegmentOf(target.Plural), ApiRoute.IdParamOf(target.Name), target.Display?.Wire ?? "id", false,
-                Label: module.Report.Labels?.Entities.GetValueOrDefault(target.Name)?.One);
+                Label: module.Report.Labels is { } said ? said.Entities.GetValueOrDefault(target.Name)?.One ?? ImportLabels.Words(target.Name) ?? target.Name : null);
         }
 
         var definition = new EntityDefinition(entity.Name, entity.Plural, fields, Delete: entity.Deletable, Create: entity.Writable, Update: entity.Writable);

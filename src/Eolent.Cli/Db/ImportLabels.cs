@@ -107,6 +107,7 @@ internal static class ImportLabels
         var said = language is English or Other ? language : Language(report);
         var labels = new ReportLabels { Language = said };
         var tables = schema.Tables.ToDictionary(static t => t.Name, StringComparer.Ordinal);
+        var noted = new ReportGiven();
         TableDescription? Described(string table) => description is null ? null
             : description.Tables.GetValueOrDefault($"{report.Module}.{table}") ?? description.Tables.GetValueOrDefault(table);
 
@@ -114,9 +115,13 @@ internal static class ImportLabels
         {
             // The table that makes the entity what it is: its last required part, else the root.
             var own = entity.RequiredParts.Count > 0 ? entity.RequiredParts[^1] : entity.Root;
-            var given = Described(own);
-            var one = Fit(given?.Label) ?? (given?.Entity is null ? Fit(Capital(tables.GetValueOrDefault(own)?.VerboseName)) : null) ?? Words(entity.Name) ?? entity.Name;
-            labels.Entities[entity.Name] = new ReportEntityLabel { One = one, Many = Fit(given?.PluralLabel) ?? Fit(Many(one, said)) ?? one };
+            var label = EntityLabel(entity, Described(own), tables.GetValueOrDefault(own)?.VerboseName, said);
+            labels.Entities[entity.Name] = label;
+            var plain = EntityLabel(entity, null, null, said);
+            if (label.One != plain.One || label.Many != plain.Many)
+            {
+                noted.Entities[entity.Name] = new ReportEntityLabel { One = label.One, Many = label.Many };
+            }
         }
 
         foreach (var table in report.Tables.Where(t => t.Decision == "import"))
@@ -124,24 +129,38 @@ internal static class ImportLabels
             var given = Described(table.Table);
             foreach (var column in table.Columns.Where(static c => c.Property is not null))
             {
-                var label = Fit(given?.Columns.GetValueOrDefault(column.Column)?.Label)
-                    ?? Short(tables.GetValueOrDefault(table.Table)?.Column(column.Column)?.Comment)
-                    ?? Words(column.Property!, column.Use == "reference");
-                if (label is not null)
+                if (FieldLabel(column, given, tables.GetValueOrDefault(table.Table)?.Column(column.Column)?.Comment) is not { } label)
                 {
-                    labels.Fields[Key(table.Table, column.Column)] = label;
+                    continue;
+                }
+
+                labels.Fields[Key(table.Table, column.Column)] = label;
+                if (label != FieldLabel(column, null, null))
+                {
+                    noted.Fields[Key(table.Table, column.Column)] = label;
                 }
             }
         }
 
+        labels.Given = noted.Entities.Count > 0 || noted.Fields.Count > 0 ? noted : null;
         return labels;
     }
+
+    private static ReportEntityLabel EntityLabel(ReportEntity entity, TableDescription? given, string? verboseName, string language)
+    {
+        var one = Fit(given?.Label) ?? (given?.Entity is null ? Fit(Capital(verboseName)) : null) ?? Words(entity.Name) ?? entity.Name;
+        return new ReportEntityLabel { One = one, Many = Fit(given?.PluralLabel) ?? Fit(Many(one, language)) ?? one };
+    }
+
+    private static string? FieldLabel(ReportColumn column, TableDescription? given, string? comment)
+        => Fit(given?.Columns.GetValueOrDefault(column.Column)?.Label) ?? Short(comment) ?? Words(column.Property!, column.Use == "reference");
 
     /// <summary>The key of a column's label in <see cref="ReportLabels.Fields"/>.</summary>
     public static string Key(string table, string column) => table + "." + column;
 
     /// <summary>
-    /// The labels of a repeat: what the owner changed in the report before stays, what is still as it was proposed then is proposed anew.
+    /// The labels of a repeat: what the owner changed in the report before stays, what is still as it was proposed then is proposed anew. What was proposed then is what the report notes as given by the names file or the
+    /// database, else the words of the names.
     /// </summary>
     public static ReportLabels Merge(ImportReport previous, ImportReport now, DbSchema schema, ImportDescription? description)
     {
@@ -154,7 +173,18 @@ internal static class ImportLabels
             return proposed;
         }
 
-        var was = Propose(previous, schema, null, before.Language);
+        var bare = new DbSchema { Kind = schema.Kind, ServerVersion = schema.ServerVersion, MajorVersion = schema.MajorVersion, Schema = schema.Schema };
+        var was = Propose(previous, bare, null, before.Language);
+        foreach (var (name, label) in before.Given?.Entities ?? [])
+        {
+            was.Entities[name] = label;
+        }
+
+        foreach (var (key, label) in before.Given?.Fields ?? [])
+        {
+            was.Fields[key] = label;
+        }
+
         foreach (var (name, label) in before.Entities)
         {
             if (!proposed.Entities.TryGetValue(name, out var next))
@@ -171,24 +201,29 @@ internal static class ImportLabels
             }
 
             var usual = was.Entities.GetValueOrDefault(name);
-            var one = label.One != usual?.One ? label.One : next.One;
+            var (saidOne, saidMany) = (Typographic(label.One), Typographic(label.Many));
+            var one = saidOne != usual?.One ? saidOne : next.One;
             // A plural that the owner left follows the one they changed.
-            next.Many = label.Many != usual?.Many && label.Many != Many(label.One, before.Language) ? label.Many : one == next.One ? next.Many : Many(one, proposed.Language);
+            next.Many = saidMany != usual?.Many && saidMany != Many(saidOne, before.Language) ? saidMany : one == next.One ? next.Many : Many(one, proposed.Language);
             next.One = one;
         }
 
         foreach (var (key, label) in before.Fields)
         {
-            if (proposed.Fields.ContainsKey(key) && label != was.Fields.GetValueOrDefault(key))
+            var said = Typographic(label);
+            if (proposed.Fields.ContainsKey(key) && said != was.Fields.GetValueOrDefault(key))
             {
-                proposed.Fields[key] = label;
+                proposed.Fields[key] = said;
             }
         }
 
         return proposed;
     }
 
-    private static string? Fit(string? label) => label?.Trim() is { } text && IsLabel(text) ? text : null;
+    // The screens write a label into string literals, so an apostrophe is written as the typographic one.
+    private static string Typographic(string label) => label.Replace('\'', '’');
+
+    private static string? Fit(string? label) => label?.Trim() is { } text && IsLabel(Typographic(text)) ? Typographic(text) : null;
 
     // A comment is a label only when it reads as one: short, no sentence.
     private static string? Short(string? comment)
