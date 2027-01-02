@@ -186,7 +186,13 @@ public static partial class LoadRunner
             var stored = await part.Part.Read(scope.ServiceProvider, [.. found.Select(r => map[r.LegacyKey!])], cancellationToken).ConfigureAwait(false);
             foreach (var row in found)
             {
-                var old = Items(row.Values[part.Field.Name]);
+                if (row.Values[part.Field.Name] is not { } raw)
+                {
+                    // Nothing in the old row: what the module keeps there is its own, as for a field.
+                    continue;
+                }
+
+                var old = Items(raw);
                 var now = stored.GetValueOrDefault(map[row.LegacyKey!]) ?? [];
                 part.OldItems += old.Count;
                 part.NewItems += now.Count;
