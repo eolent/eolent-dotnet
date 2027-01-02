@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
 using Eolent.Kernel.Load;
@@ -35,6 +36,28 @@ public abstract partial class LoadContract
         var names = await db.Set<LoadMapRow>().AsNoTracking().ToDictionaryAsync(static r => r.NewId, static r => r.LegacyId);
         return (await db.Set<LoadMarkRow>().AsNoTracking().ToListAsync()).Select(m => $"{names[m.RecordId]} {m.Code} {m.Field}".TrimEnd()).Order(StringComparer.Ordinal).ToList();
     });
+
+    [Fact]
+    public async Task A_folder_may_hold_a_json_field_as_an_object_or_as_its_text()
+    {
+        await using var host = await HostAsync();
+        var clients = Clients(4);
+        clients[0]["data"] = new Dictionary<string, object?> { ["colour"] = "red", ["sizes"] = new[] { 1, 2 } };
+        clients[1]["data"] = """{ "colour" : "blue" }""";
+        clients[2]["data"] = new[] { 1 };
+        // An object is for a JSON field only.
+        clients[3]["note"] = new Dictionary<string, object?> { ["a"] = 1 };
+        Write("clients", clients);
+        Write("bills", []);
+
+        var result = await RunAsync(host, mapping: Mapping.Replace("\"note\": { \"column\": \"note\" }", "\"note\": { \"column\": \"note\" }, \"profile\": { \"column\": \"data\" }", StringComparison.Ordinal));
+
+        Assert.Equal(["oldshop:clients:3 profile Eolent.Validation.Invalid", "oldshop:clients:4 note Eolent.Validation.Invalid"], result.Rejected.Select(static r => $"{r.LegacyId} {r.Field} {r.Code}").Order(StringComparer.Ordinal));
+        var stored = await ReadAsync(host, TenantA, static db => db.Customers.OrderBy(static c => c.Code).Select(static c => c.Profile).ToListAsync());
+        // The order of members is the database's to keep or not.
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse("""{"colour":"red","sizes":[1,2]}"""), JsonNode.Parse(stored[0]!.Text)));
+        Assert.Equal("""{"colour":"blue"}""", stored[1]!.Text);
+    }
 
     [Fact]
     public async Task A_record_that_breaks_a_rule_the_module_names_is_marked_and_no_other_rule_is_passed()

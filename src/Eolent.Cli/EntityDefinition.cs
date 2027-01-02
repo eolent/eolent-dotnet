@@ -20,6 +20,8 @@ internal enum FieldType
     Guid,
     /// <summary>A secret of the record: written, never read back (hub spec/settings.md section 2a).</summary>
     Secret,
+    /// <summary>A JSON field: an object of a shape that is not fixed (spec/api-conventions.md section 4).</summary>
+    Json,
 }
 
 /// <summary>One field of a generated entity, as <c>--field name:type[:option]...</c> describes it.</summary>
@@ -57,6 +59,7 @@ internal sealed record EntityField(string Name, FieldType Type, bool Required, i
     public string Clr => Type switch
     {
         FieldType.String or FieldType.Secret => "string",
+        FieldType.Json => "JsonField",
         FieldType.Int => "int",
         FieldType.Long => "long",
         FieldType.Decimal => "decimal",
@@ -67,7 +70,7 @@ internal sealed record EntityField(string Name, FieldType Type, bool Required, i
     };
 
     /// <summary>Whether the type is a value type (so that "no value" needs a nullable type).</summary>
-    public bool IsValue => !IsText;
+    public bool IsValue => !IsText && !IsJson;
 
     /// <summary>Whether the property of the entity is a text: a string, or the protected text of a secret.</summary>
     public bool IsText => Type is FieldType.String or FieldType.Secret;
@@ -75,11 +78,14 @@ internal sealed record EntityField(string Name, FieldType Type, bool Required, i
     /// <summary>Whether the field is a secret of the record.</summary>
     public bool IsSecret => Type == FieldType.Secret;
 
+    /// <summary>Whether the field is a JSON field: no list carries it, nothing sorts or filters by it, and it never names a row.</summary>
+    public bool IsJson => Type == FieldType.Json;
+
     /// <summary>The type of the property of the entity and of the response: required text and value types are not nullable.</summary>
     public string PropertyType => Required ? Clr : Clr + "?";
 
     /// <summary>The type of the parameter of the create record: a value that is required is still nullable, so that a missing one is told apart from zero; a text with a default is nullable, so that a missing one takes the default.</summary>
-    public string CreateType => IsText && Default is null ? PropertyType : Clr + "?";
+    public string CreateType => (IsText && Default is null) || IsJson ? PropertyType : Clr + "?";
 
     /// <summary>The type of the property of the change: every one is nullable (an absent property leaves the field alone).</summary>
     public string ChangeType => Clr + "?";
@@ -90,6 +96,7 @@ internal sealed record EntityField(string Name, FieldType Type, bool Required, i
         FieldType.String when Values is not null => "\"" + Values[0] + "\"",
         FieldType.String => Text("Sample"),
         FieldType.Secret => "\"sample-secret-1\"",
+        FieldType.Json => "JsonField.Parse(\"{\\\"size\\\":1}\")",
         FieldType.Int => "1",
         FieldType.Long => "1L",
         FieldType.Decimal => DecimalSample(first: true),
@@ -105,6 +112,7 @@ internal sealed record EntityField(string Name, FieldType Type, bool Required, i
         FieldType.String when Values is not null => "\"" + Values[^1] + "\"",
         FieldType.String => Text("Other"),
         FieldType.Secret => "\"sample-secret-2\"",
+        FieldType.Json => "JsonField.Parse(\"{\\\"size\\\":2}\")",
         FieldType.Int => "2",
         FieldType.Long => "2L",
         FieldType.Decimal => DecimalSample(first: false),
@@ -288,14 +296,14 @@ internal sealed partial record EntityDefinition(string Name, string Plural, IRea
     }
 
     private static string? SortProblem(EntityField f)
-        => f.IsSecret || f.Long ? $"\"{f.Name}\" cannot be sortable: a list is not sorted by a secret or by long text"
+        => f.IsSecret || f.IsJson || f.Long ? $"\"{f.Name}\" cannot be sortable: a list is not sorted by a secret, a JSON field or long text"
         : f.Type is FieldType.Bool or FieldType.Guid ? $"\"{f.Name}\" cannot be sortable: a yes-or-no or an id gives no order a person can use"
         : !f.Required ? $"\"{f.Name}\" cannot be sortable: a list pages by the value of its order, so every row needs one; add :required"
         : f.Type == FieldType.String && f.Length > MaxSortLength ? $"\"{f.Name}\" cannot be sortable: a text of more than {MaxSortLength} characters does not fit into a cursor"
         : null;
 
     private static string? FilterProblem(EntityField f)
-        => f.IsSecret || f.Long ? $"\"{f.Name}\" cannot be filterable: a list is not filtered by a secret or by long text"
+        => f.IsSecret || f.IsJson || f.Long ? $"\"{f.Name}\" cannot be filterable: a list is not filtered by a secret, a JSON field or long text"
         : f.Name is "SearchText" or "SortBy" or "Ascending" or "Deleted" ? $"\"{f.Name}\" cannot be filterable: the list has a parameter of that name; choose another name"
         : f.Type == FieldType.String && f.Length > MaxSortLength ? $"\"{f.Name}\" cannot be filterable: a text of more than {MaxSortLength} characters does not fit into an index"
         : null;
@@ -504,11 +512,12 @@ internal sealed partial record EntityDefinition(string Name, string Plural, IRea
             "DATETIME" => FieldType.DateTime,
             "GUID" => FieldType.Guid,
             "SECRET" => FieldType.Secret,
+            "JSON" => FieldType.Json,
             _ => null,
         };
         if (type is null)
         {
-            return (null, $"the type \"{parts[1]}\" of \"{name}\" is not one of string, text, int, long, decimal, bool, date, datetime, guid, secret");
+            return (null, $"the type \"{parts[1]}\" of \"{name}\" is not one of string, text, int, long, decimal, bool, date, datetime, guid, secret, json");
         }
 
         if (type == FieldType.Secret)
@@ -553,6 +562,15 @@ internal sealed partial record EntityDefinition(string Name, string Plural, IRea
             else if (option.Equals("filterable", StringComparison.OrdinalIgnoreCase) && !filterable)
             {
                 filterable = true;
+            }
+            else if (length is null && type == FieldType.Json && LooksLikeLength(option))
+            {
+                if (!TryLength(option, JsonMaxLength, out var characters))
+                {
+                    return (null, $"the length of \"{name}\" must be a whole number from 1 to {JsonMaxLength} (\"{option}\"), the longest JSON field");
+                }
+
+                length = characters;
             }
             else if (length is null && type == FieldType.String && LooksLikeLength(option) && !TryLength(option, limit, out _))
             {
@@ -622,7 +640,7 @@ internal sealed partial record EntityDefinition(string Name, string Plural, IRea
             }
         }
 
-        var field = new EntityField(name, type.Value, required, length ?? (isLong ? DefaultTextLength : 100), precision?.Item1 ?? 18, precision?.Item2 ?? 4, reference, values, defaultValue, server, isLong, group, sortable, filterable);
+        var field = new EntityField(name, type.Value, required, length ?? (type == FieldType.Json ? JsonDefaultLength : isLong ? DefaultTextLength : 100), precision?.Item1 ?? 18, precision?.Item2 ?? 4, reference, values, defaultValue, server, isLong, group, sortable, filterable);
         if ((sortable ? SortProblem(field) : null) is { } unsortable)
         {
             return (null, unsortable);
@@ -674,6 +692,11 @@ internal sealed partial record EntityDefinition(string Name, string Plural, IRea
     internal static bool IsCode(string text) => text.Length > 0 && char.IsAsciiLetterUpper(text[0]) && text.All(char.IsAsciiLetterOrDigit);
 
     private const int MaxLength = 4000;
+
+    // The limits of JsonField, which the tool does not reference.
+    private const int JsonDefaultLength = 20_000;
+
+    private const int JsonMaxLength = 40_000;
 
     private const int DefaultTextLength = 20_000;
 

@@ -25,7 +25,7 @@ internal static partial class EntityGenerator
         return $$"""
             using System;
             using System.Collections.Generic;
-            using Eolent.Kernel.Errors;
+            {{(entity.Fields.Any(static f => f.IsJson) ? "using Eolent.Kernel.Domain;\n" : string.Empty)}}using Eolent.Kernel.Errors;
             using @Ns@.Domain;
 
             namespace @Ns@.Application;

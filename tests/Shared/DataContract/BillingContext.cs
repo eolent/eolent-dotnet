@@ -24,6 +24,8 @@ public sealed class BillingContext(DbContextOptions<BillingContext> options, ITe
 
     public DbSet<Memo> Memos => Set<Memo>();
 
+    public DbSet<Profile> Profiles => Set<Profile>();
+
     public DbSet<LateEntity> Late => Set<LateEntity>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)

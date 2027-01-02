@@ -158,7 +158,7 @@ internal static partial class EntityGenerator
 
     private static string DomainFile(EntityDefinition entity)
     {
-        var props = Lines(entity.Fields, static f => $"/// <summary>{(f.IsSecret ? $"The protected text of the {f.Wire}; only RecordSecret reads it" : $"The {f.Wire}")}.</summary>\n    public {f.PropertyType} {f.Name} {{ get; set; }}{(f is { IsText: true, Required: true } ? " = string.Empty;" : string.Empty)}\n", "    ", "\n");
+        var props = Lines(entity.Fields, static f => $"/// <summary>{(f.IsSecret ? $"The protected text of the {f.Wire}; only RecordSecret reads it" : $"The {f.Wire}")}.</summary>\n    public {f.PropertyType} {f.Name} {{ get; set; }}{(f is { IsText: true, Required: true } ? " = string.Empty;" : f is { IsJson: true, Required: true } ? " = JsonField.Parse(\"{}\");" : string.Empty)}\n", "    ", "\n");
         return $$"""
             using System;
             {{(entity.NumberField is null ? string.Empty : "using System.Globalization;\n")}}using Eolent.Kernel.Audit;
@@ -531,6 +531,7 @@ internal static partial class EntityGenerator
         var changeProps = Lines(client, static f => $"/// <summary>The new {f.Wire}, or null to leave it alone (to clear it, send null: it is then in <see cref=\"Cleared\"/>).</summary>\n    public {f.ChangeType} {f.Name} {{ get; init; }}\n", "    ");
         var consts = Lines(entity.Fields.Where(static f => f.Type == FieldType.String), static f => $"/// <summary>The longest {f.Wire}.</summary>\n    public const int {f.Name}Length = {f.Length.ToString(CultureInfo.InvariantCulture)};\n{ValueConsts(f)}", "    ")
             + (entity.Fields.Any(static f => f.Type == FieldType.Decimal) ? "\n" : string.Empty) + Lines(entity.Fields.Where(static f => f.Type == FieldType.Decimal), static f => $"/// <summary>The decimal {f.Wire} is below this (the column has {f.Precision.ToString(CultureInfo.InvariantCulture)} digits, {f.Scale.ToString(CultureInfo.InvariantCulture)} after the point).</summary>\n    public const decimal {f.Name}Max = {DecimalMax(f)};\n", "    ");
+        consts += Lines(entity.Fields.Where(static f => f.IsJson), static f => $"/// <summary>The longest {f.Wire}, written without white space.</summary>\n    public const int {f.Name}Length = {f.Length.ToString(CultureInfo.InvariantCulture)};\n", "    ");
         consts += Lines(entity.Secrets, static f => $"/// <summary>The longest {f.Wire}.</summary>\n    public const int {f.Name}Length = 4000;\n", "    ");
         var create = new StringBuilder();
         var update = new StringBuilder();
@@ -562,6 +563,20 @@ internal static partial class EntityGenerator
                         ? $"        When(static e => e.{f.Name} is not null, () => RuleFor(static e => e.{f.Name}!).NotEmpty().MaximumLength(Create@Entity@Validator.{f.Name}Length));\n"
                         : $"        RuleFor(static e => e.{f.Name}).MaximumLength(Create@Entity@Validator.{f.Name}Length);\n");
                     break;
+                case FieldType.Json:
+                    // An object, nested at most 32 deep and without U+0000, no longer than the field (spec/api-conventions.md section 4).
+                    if (f.Required)
+                    {
+                        create.Append(CultureInfo.InvariantCulture, $"        RuleFor(static e => e.{f.Name}).NotNull();\n");
+                    }
+
+                    foreach (var (rules, limit) in new[] { (create, $"{f.Name}Length"), (update, $"Create@Entity@Validator.{f.Name}Length") })
+                    {
+                        rules.Append(CultureInfo.InvariantCulture, $"        RuleFor(static e => e.{f.Name}).Must(static v => v is null || v.IsAcceptable).WithErrorCode(\"Eolent.Validation.Invalid\");\n");
+                        rules.Append(CultureInfo.InvariantCulture, $"        RuleFor(static e => e.{f.Name}).Must(static v => v is null || v.Text.Length <= {limit}).WithErrorCode(\"Eolent.Validation.TooLong\");\n");
+                    }
+
+                    break;
                 case FieldType.Decimal:
                     create.Append(CultureInfo.InvariantCulture, $"        RuleFor(static e => e.{f.Name}){(f.Required ? ".NotNull()" : string.Empty)}.Must(static v => v is null || Math.Abs(v.Value) < {f.Name}Max);\n");
                     update.Append(CultureInfo.InvariantCulture, $"        RuleFor(static e => e.{f.Name}).Must(static v => v is null || Math.Abs(v.Value) < Create@Entity@Validator.{f.Name}Max);\n");
@@ -590,6 +605,11 @@ internal static partial class EntityGenerator
         if (client.Any(static f => f.Values is not null))
         {
             system += "using System.Linq;\n";
+        }
+
+        if (client.Any(static f => f.IsJson))
+        {
+            system += "using Eolent.Kernel.Domain;\n";
         }
 
         return $$"""
@@ -1116,26 +1136,48 @@ internal static partial class EntityGenerator
             """ + Condition + "\n" + comment + "        var needle = text.ToLowerInvariant();\n" + why + $"#pragma warning disable {codes}\n        return items.Where(e => {condition});\n#pragma warning restore {codes}\n    }}\n";
     }
 
+    // The value of a JSON field replaces the stored one (spec/api-conventions.md section 4); what is no object is left for the validator to refuse.
+    private const string ReadObjectMethod = """
+
+            private static JsonField? ReadObject(JsonElement patch, string name, HashSet<string> cleared)
+            {
+                if (!patch.TryGetProperty(name, out var value))
+                {
+                    return null;
+                }
+
+                if (value.ValueKind == JsonValueKind.Null)
+                {
+                    cleared.Add(name);
+                    return null;
+                }
+
+                return JsonField.From(value);
+            }
+        """;
+
     private static string EndpointsFile(EntityDefinition entity)
     {
         var responseParams = string.Join(", ", entity.Fields.Select(static f => f.IsSecret ? $"bool {f.Name}IsSet" : $"{f.PropertyType} {f.Name}"));
         var show = string.Join(", ", entity.Fields.Select(static f => f.IsSecret ? $"!string.IsNullOrEmpty(entity.{f.Name})" : $"entity.{f.Name}"));
-        // A list never carries long text (spec/api-conventions.md section 4): an entity that has some answers its lists with an item of its own, without them.
-        var longText = entity.Fields.Any(static f => f.Long);
-        var item = longText ? "@Entity@ListItem" : "@Entity@Response";
-        var toItem = longText ? "Item" : "Show";
-        var listed = entity.Fields.Where(static f => !f.Long).ToList();
+        // A list never carries long text or a JSON field (spec/api-conventions.md section 4): an entity that has some answers its lists with an item of its own, without them.
+        var partial = entity.Fields.Any(static f => f.Long || f.IsJson);
+        var item = partial ? "@Entity@ListItem" : "@Entity@Response";
+        var toItem = partial ? "Item" : "Show";
+        var listed = entity.Fields.Where(static f => !f.Long && !f.IsJson).ToList();
         var itemParams = string.Concat(listed.Select(static f => f.IsSecret ? $"bool {f.Name}IsSet, " : $"{f.PropertyType} {f.Name}, "));
         var itemShow = string.Concat(listed.Select(static f => f.IsSecret ? $"!string.IsNullOrEmpty(entity.{f.Name}), " : $"entity.{f.Name}, "));
         var deletedParams = entity.SoftDelete ? ", DateTimeOffset? DeletedAt, Guid? DeletedBy" : string.Empty;
         var deletedShow = entity.SoftDelete ? ", entity.DeletedAt, entity.DeletedBy" : string.Empty;
-        var itemRecord = longText
-            ? $"/// <summary>An item of a list of @Entity@: without the long text, which a list never carries and the read of one @Entity@ does (spec/api-conventions.md section 4).</summary>\npublic sealed record @Entity@ListItem(Guid Id, {itemParams}string Version, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt{deletedParams});\n\n"
+        var itemRecord = partial
+            ? $"/// <summary>An item of a list of @Entity@: without the long text and JSON fields, which a list never carries and the read of one @Entity@ does (spec/api-conventions.md section 4).</summary>\npublic sealed record @Entity@ListItem(Guid Id, {itemParams}string Version, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt{deletedParams});\n\n"
             : string.Empty;
-        var itemMethod = longText
+        var itemMethod = partial
             ? $"\n\n    private static @Entity@ListItem Item(@Entity@ entity) => new(entity.Id, {itemShow}entity.Version, entity.CreatedAt, entity.UpdatedAt{deletedShow});"
             : string.Empty;
-        var reads = string.Join(",\n", entity.ClientFields.Select(static f => f.IsText
+        var reads = string.Join(",\n", entity.ClientFields.Select(static f => f.IsJson
+            ? $"            {f.Name} = ReadObject(patch, \"{f.Wire}\", cleared)"
+            : f.IsText
             ? $"            {f.Name} = ReadText(patch, \"{f.Wire}\", cleared)"
             : $"            {f.Name} = ReadValue<{f.Clr}>(patch, \"{f.Wire}\", cleared)"));
         return $$"""
@@ -1147,7 +1189,7 @@ internal static partial class EntityGenerator
             @UpdateEnd@
             using System.Text.Json.Serialization;
             using System.Threading.Tasks;
-            using Eolent.Kernel.AspNetCore;{{(entity.SoftDelete ? "\nusing Eolent.Kernel.Data;" : string.Empty)}}
+            using Eolent.Kernel.AspNetCore;{{(entity.SoftDelete ? "\nusing Eolent.Kernel.Data;" : string.Empty)}}{{(entity.Fields.Any(static f => f.IsJson) ? "\nusing Eolent.Kernel.Domain;" : string.Empty)}}
             using Eolent.Kernel.Errors;
             using Eolent.Kernel.Manifests;
             using @Ns@.Application;
@@ -1304,7 +1346,7 @@ internal static partial class EntityGenerator
                     {
                         throw new EolentValidationException([ValidationItem.Invalid("/" + name)]);
                     }
-                }
+                }{{(entity.ClientFields.Any(static f => f.IsJson) ? ReadObjectMethod : string.Empty)}}
             @UpdateEnd@
 
                 private static async Task<IResult> ListAsync(HttpContext context, @Entity@Service service, ListCursorCodec codec)
@@ -1477,7 +1519,7 @@ internal static partial class EntityGenerator
             {{collections}}{{(NameNeedsCulture(entity) ? "using System.Globalization;\n" : string.Empty)}}using System.Linq;
             using System.Threading;
             using System.Threading.Tasks;
-            using Eolent.Kernel.Errors;
+            {{(entity.ClientFields.Any(static f => f.IsJson) ? "using Eolent.Kernel.Domain;\n" : string.Empty)}}using Eolent.Kernel.Errors;
             using Eolent.Kernel.Identifiers;
             {{(entity.NumberField is null ? string.Empty : "using Eolent.Kernel.Numbering;\n")}}using Eolent.Kernel.Persistence;
             {{(entity.Owned == "department" ? "using Eolent.Kernel.RecordAccess;\n" : string.Empty)}}{{(entity.Secrets.Count > 0 ? "using Eolent.Kernel.Settings;\nusing Microsoft.Extensions.Logging.Abstractions;\n" : string.Empty)}}using @Ns@.Application;

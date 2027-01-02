@@ -363,16 +363,18 @@ public sealed class EntityAddTests : IDisposable
     }
 
     [Theory]
-    [InlineData("--sortable", "note", "cannot be sortable: a list is not sorted by a secret or by long text")]
-    [InlineData("--sortable", "apiToken", "cannot be sortable: a list is not sorted by a secret or by long text")]
+    [InlineData("--sortable", "note", "cannot be sortable: a list is not sorted by a secret, a JSON field or long text")]
+    [InlineData("--sortable", "apiToken", "cannot be sortable: a list is not sorted by a secret, a JSON field or long text")]
     [InlineData("--sortable", "done", "cannot be sortable: a yes-or-no or an id gives no order")]
     [InlineData("--sortable", "due", "add :required")]
     [InlineData("--filterable", "note", "cannot be filterable")]
+    [InlineData("--sortable", "terms", "a list is not sorted by a secret, a JSON field or long text")]
+    [InlineData("--filterable", "terms", "a list is not filtered by a secret, a JSON field or long text")]
     [InlineData("--filterable", "nothing", "names no field of the entity")]
     [InlineData("--filterable", "story", "does not fit into an index")]
     public async Task A_sort_or_filter_that_cannot_work_is_refused(string option, string field, string reason)
     {
-        Assert.Equal(2, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--field", "note:text", "--field", "apiToken:secret", "--field", "done:bool:required", "--field", "due:date", "--field", "story:string:600", option, field));
+        Assert.Equal(2, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--field", "note:text", "--field", "apiToken:secret", "--field", "done:bool:required", "--field", "due:date", "--field", "story:string:600", "--field", "terms:json:required", option, field));
         Assert.Contains(reason, _output.ToString(), StringComparison.Ordinal);
     }
 
@@ -466,6 +468,49 @@ public sealed class EntityAddTests : IDisposable
     {
         Assert.Equal(2, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--field", "apiPassword:secret", "--ui"));
         Assert.Contains("no write-only input", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("data:json:40001", "from 1 to 40000")]
+    [InlineData("data:json:default=x", "default")]
+    [InlineData("data:json:values=A|B", "values=A|B|C is for a string field")]
+    [InlineData("data:json:ref=Customer", "is for a guid field")]
+    public void A_json_field_that_cannot_work_is_refused_with_the_reason(string text, string reason)
+    {
+        var (_, problem) = EntityDefinition.ParseFields(["title:string:required", text]);
+        Assert.Contains(reason, problem, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_json_field_is_read_of_one_record_and_left_out_of_a_list()
+    {
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--field", "data:json:required", "--field", "extra:json:500"));
+        var module = Path.Combine(_root, "src", "Acme.Billing");
+        var entity = File.ReadAllText(Path.Combine(module, "Acme.Billing.Domain", "Customer.cs"));
+        Assert.Contains("public JsonField Data { get; set; } = JsonField.Parse(\"{}\");", entity, StringComparison.Ordinal);
+        Assert.Contains("public JsonField? Extra { get; set; }", entity, StringComparison.Ordinal);
+        var rules = File.ReadAllText(Path.Combine(module, "Acme.Billing.Application", "CustomerRules.cs"));
+        Assert.Contains("public const int DataLength = 20000;", rules, StringComparison.Ordinal);
+        Assert.Contains("public const int ExtraLength = 500;", rules, StringComparison.Ordinal);
+        var endpoints = File.ReadAllText(Path.Combine(module, "Acme.Billing.Api", "CustomerEndpoints.cs"));
+        Assert.Contains("record CustomerListItem(Guid Id, string Name, string Version,", endpoints, StringComparison.Ordinal);
+        Assert.Contains("Extra = ReadObject(patch, \"extra\", cleared)", endpoints, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_screens_of_a_json_field_need_a_web_version_that_knows_it()
+    {
+        File.WriteAllText(Path.Combine(_root, "Directory.Packages.props"), "<Project><PropertyGroup><EolentVersion>0.2.0-alpha.20</EolentVersion></PropertyGroup></Project>");
+        Directory.CreateDirectory(Path.Combine(_root, "web", "src", "modules"));
+        File.WriteAllText(Path.Combine(_root, "web", "package.json"), "{}");
+        File.WriteAllText(Path.Combine(_root, "web", "src", "modules", "index.ts"), string.Empty);
+
+        Assert.Equal(2, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--field", "data:json", "--ui"));
+        Assert.Contains("they need 0.2.0-alpha.21 or later", _output.ToString(), StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(_root, "src", "Acme.Billing", "Acme.Billing.Domain", "Customer.cs")));
+
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--field", "data:json"));
+        Assert.Contains("writes no screens of Customer", _output.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]

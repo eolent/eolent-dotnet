@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Eolent.Kernel.Domain;
 
 namespace Eolent.Kernel.Load;
 
@@ -50,7 +51,7 @@ internal static class LoadValues
     {
         type = Nullable.GetUnderlyingType(type) ?? type;
         return type.IsEnum || type == typeof(string) || type == typeof(bool) || type == typeof(Guid) || type == typeof(DateOnly) || type == typeof(DateTimeOffset) || type == typeof(DateTime)
-            || type == typeof(byte[]) || IsWhole(type) || type == typeof(decimal) || type == typeof(double) || type == typeof(float);
+            || type == typeof(byte[]) || type == typeof(JsonField) || IsWhole(type) || type == typeof(decimal) || type == typeof(double) || type == typeof(float);
     }
 
     private static bool IsWhole(Type type) => Type.GetTypeCode(type) is >= TypeCode.SByte and <= TypeCode.UInt64 && !type.IsEnum;
@@ -231,7 +232,8 @@ internal static class LoadValues
             value = Old(rule.Column!);
             if (field.Transform is { } transform)
             {
-                value = transform.Apply(value);
+                // A module's transform gets an object as its JSON text, as it gets every value of a JSON column.
+                value = transform.Apply(value is LoadJsonObject nested ? nested.Json : value);
             }
 
             if (rule.Map is { } map && value is not null && value is not string { Length: 0 })
@@ -328,6 +330,20 @@ internal static class LoadValues
         if (type == typeof(string) || type.IsEnum)
         {
             return Of(Text(value, field));
+        }
+
+        // JSON text, a column of a JSON type, which a source reads as text, or an object in a folder of JSON files (spec/load.md section 3). The length is the target's to check.
+        if (type == typeof(JsonField))
+        {
+            try
+            {
+                var parsed = JsonField.Parse(value is LoadJsonObject nested ? nested.Json : value as string ?? throw wrong);
+                return (JsonNode.Parse(parsed.Text)!, parsed.Text);
+            }
+            catch (FormatException)
+            {
+                throw wrong;
+            }
         }
 
         if (type == typeof(bool))

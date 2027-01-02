@@ -127,6 +127,11 @@ public sealed partial class CliApp
                 return $"{f.Name} is a long text: a list never carries one, and lines are listed; give it a length (string:1000)";
             }
 
+            if (f.IsJson)
+            {
+                return $"{f.Name} is a JSON field: a list never carries one, and lines are listed";
+            }
+
             if (f.Group is not null)
             {
                 return $"{f.Name} has group=, which names a section of a record's screens; lines have no screens of their own";

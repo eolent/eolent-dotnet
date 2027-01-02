@@ -225,7 +225,21 @@ public sealed class LoadTests
         Assert.Throws<InvalidOperationException>(() => app.UseEolentAuthorization());
     }
 
-    public sealed record Item(string Name, int? Count = null);
+    public sealed record Item(string Name, int? Count = null, Eolent.Kernel.Domain.JsonField? Data = null);
+
+    private const string DataField = ", \"data\": { \"column\": \"j\" }";
+
+    [Theory]
+    [InlineData("{ \"b\" : 1 }", """{"b":1}""")]
+    [InlineData("{}", "{}")]
+    public void JSON_text_gives_a_json_field(string old, string expected)
+        => Assert.Equal(expected, Prepare(Name + DataField, 1, old, old).Values["data"]!.ToJsonString());
+
+    [Theory]
+    [InlineData("[1]")]
+    [InlineData("not json")]
+    public void What_is_no_JSON_object_rejects_the_row(string old)
+        => Assert.Equal(LoadRowException.Invalid, Prepare(Name + DataField, 1, "n", old).Rejection!.Code);
 
     [Fact]
     public async Task A_folder_gives_rows_with_the_same_key_one_after_another_also_when_the_key_is_in_a_joined_table()

@@ -314,6 +314,7 @@ internal sealed record ImportShape(string Entity, string Plural, IReadOnlyList<E
         "bool" => FieldType.Bool,
         "DateOnly" => FieldType.Date,
         "DateTimeOffset" => FieldType.DateTime,
+        "JsonField" => FieldType.Json,
         _ => FieldType.Guid,
     };
 

@@ -1,6 +1,7 @@
 using System;
 using System.Globalization;
 using System.Linq;
+using System.Text.Json;
 using System.Threading.Tasks;
 using Eolent.Kernel.Load;
 using Microsoft.EntityFrameworkCore;
@@ -135,6 +136,28 @@ public sealed class PostgreSqlLoadTests(PostgreSqlFixture fixture) : LoadContrac
             await db.Invoices.Where(i => i.Number == "INV-1").Select(i => i.PaidAt).SingleAsync()));
         Assert.Equal("first note", note);
         Assert.Equal(new DateTimeOffset(2024, 3, 6, 13, 0, 0, TimeSpan.Zero), paid);
+    }
+
+    [Fact]
+    public async Task A_json_field_is_loaded_from_columns_of_the_types_jsonb_and_json()
+    {
+        var old = await OldDatabaseAsync();
+        await ExecuteAsync(old, """
+            ALTER TABLE clients ADD data jsonb, ADD extra json;
+            UPDATE clients SET data = '{"colour": "red", "sizes": [1, 2], "note": null}' WHERE id = 1;
+            UPDATE clients SET data = '[1]' WHERE id = 3;
+            UPDATE clients SET extra = '{ "colour" : "blue" }' WHERE id = 4;
+            """);
+        await using var host = await HostAsync();
+        var mapping = OldMapping.Replace("\"name\": { \"join\": [\"first\", \"last\"] },", "\"name\": { \"join\": [\"first\", \"last\"] }, \"profile\": { \"first\": [\"data\", \"extra\"] },", StringComparison.Ordinal);
+
+        var result = await RunAsync(host, mapping: mapping, source: new PostgreSqlLoadSource(old));
+
+        Assert.Contains(result.Rejected, static r => (r.LegacyId, r.Field, r.Code) == ("oldshop:clients:3", "profile", "Eolent.Validation.Invalid"));
+        var stored = await ReadAsync(host, TenantA, static db => db.Customers.Where(static c => c.Code == "C1" || c.Code == "C4" || c.Code == "C5").OrderBy(static c => c.Code).Select(static c => c.Profile).ToListAsync());
+        Assert.Equal(["colour", "note", "sizes"], JsonDocument.Parse(stored[0]!.Text).RootElement.EnumerateObject().Select(static p => p.Name).Order(StringComparer.Ordinal));
+        Assert.Equal("""{"colour":"blue"}""", stored[1]!.Text);
+        Assert.Null(stored[2]);
     }
 
     [Fact]

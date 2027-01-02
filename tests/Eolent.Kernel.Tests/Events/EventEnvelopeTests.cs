@@ -43,6 +43,21 @@ public sealed class EventEnvelopeTests
     }
 
     [Fact]
+    public void A_JSON_field_in_the_data_leaves_without_members_named_like_secrets()
+    {
+        var factory = Factory(out var provider);
+        using (provider)
+        using (AmbientEventContext.Use(new EventContext(Tenant, ActorType.User, User)))
+        {
+            var attributes = Eolent.Kernel.Domain.JsonField.Parse("""{"colour":"red","password":"p","nested":{"token":"t","size":1}}""");
+
+            var envelope = factory.Create("identity.user.created", new { Attributes = attributes }, subject: Other.ToString());
+
+            Assert.Equal("""{"colour":"red","nested":{"size":1}}""", envelope.Data.GetProperty("attributes").GetRawText());
+        }
+    }
+
+    [Fact]
     public void The_traceparent_is_that_of_the_current_activity()
     {
         var factory = Factory(out var provider);

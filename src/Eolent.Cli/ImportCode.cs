@@ -300,7 +300,7 @@ internal static class ImportCode
             using System.Net.Http;
             using System.Text.Json;
             using System.Threading.Tasks;
-            {{(links.Count > 0 ? $"using {ns}.Domain;\n" : string.Empty)}}
+            {{(shape.Fields.Any(static f => f.IsJson) ? "using Eolent.Kernel.Domain;\n" : string.Empty)}}{{(links.Count > 0 ? $"using {ns}.Domain;\n" : string.Empty)}}
             namespace {{ns}}.Tests;
 
             /// <summary>The import of {{entity}} on a real database: an import is one batch, which the in-memory provider cannot run. These tests need Docker: see <see cref="DockerFactAttribute"/>.</summary>

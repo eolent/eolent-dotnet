@@ -131,6 +131,7 @@ public sealed class FolderLoadSource : ILoadSource
                     JsonValueKind.True => true,
                     JsonValueKind.False => false,
                     JsonValueKind.Number => value.TryGetDecimal(out var number) ? number : LoadBadValue.Instance,
+                    JsonValueKind.Object => new LoadJsonObject(value.GetRawText()),
                     _ => LoadBadValue.Instance,
                 };
             }
@@ -142,3 +143,6 @@ public sealed class FolderLoadSource : ILoadSource
         }
     }
 }
+
+// An object written as a value of a column in a folder of JSON files: what a JSON field takes (spec/load.md section 3), and no other field.
+internal sealed record LoadJsonObject(string Json);

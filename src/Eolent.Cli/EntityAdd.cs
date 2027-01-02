@@ -322,6 +322,11 @@ public sealed partial class CliApp
             return longProblem;
         }
 
+        if (web is not null && fields.FirstOrDefault(static f => f.IsJson) is { } json && WebTool.JsonProblem(json.Name, WebTool.ApplicationVersion(root)) is { } jsonProblem)
+        {
+            return jsonProblem;
+        }
+
         // An @eolent/web that does not know softDelete would ignore it, and its screens would say that a removed record is gone for good.
         if (web is not null && entity.SoftDelete && WebTool.SoftDeleteProblem(WebTool.ApplicationVersion(root)) is { } softProblem)
         {
@@ -380,6 +385,11 @@ public sealed partial class CliApp
 
         // The definition for the web project once the entity is wired in, so a failed edit leaves none without the backend it describes.
         WriteDefinition(session, moduleFolder, module, entity, targets, attachments, history, bulk);
+        if (entity.Fields.Any(static f => f.IsJson && f.Client) && WebTool.JsonNote(name, WebTool.ApplicationVersion(root)) is { } jsonNote)
+        {
+            session.Next.Add(jsonNote);
+        }
+
         var historyOwner = history ? HistoryOfNew(moduleFolder, prefix, module, entity, targets) : null;
         if (historyOwner is not null)
         {

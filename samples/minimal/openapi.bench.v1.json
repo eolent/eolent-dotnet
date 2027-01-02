@@ -26911,18 +26911,6 @@
                             "type": "string",
                             "format": "date-time"
                           },
-                          "translations": {
-                            "type": [
-                              "object",
-                              "null"
-                            ],
-                            "additionalProperties": {
-                              "type": "object",
-                              "additionalProperties": {
-                                "type": "string"
-                              }
-                            }
-                          },
                           "localized": {
                             "type": [
                               "object",
@@ -27034,6 +27022,13 @@
                   },
                   "translations": {
                     "default": null
+                  },
+                  "attributes": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "additionalProperties": true
                   }
                 },
                 "required": [
@@ -27057,6 +27052,13 @@
                     },
                     "name": {
                       "type": "string"
+                    },
+                    "attributes": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "additionalProperties": true
                     },
                     "version": {
                       "type": "string"
@@ -27094,6 +27096,7 @@
                   "required": [
                     "id",
                     "name",
+                    "attributes",
                     "version",
                     "createdAt",
                     "updatedAt"
@@ -27209,6 +27212,13 @@
                     "name": {
                       "type": "string"
                     },
+                    "attributes": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "additionalProperties": true
+                    },
                     "version": {
                       "type": "string"
                     },
@@ -27245,6 +27255,7 @@
                   "required": [
                     "id",
                     "name",
+                    "attributes",
                     "version",
                     "createdAt",
                     "updatedAt"
@@ -27345,6 +27356,13 @@
                   "name": {
                     "type": "string"
                   },
+                  "attributes": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "additionalProperties": true
+                  },
                   "translations": true
                 }
               }
@@ -27355,6 +27373,13 @@
                 "properties": {
                   "name": {
                     "type": "string"
+                  },
+                  "attributes": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "additionalProperties": true
                   },
                   "translations": true
                 }
@@ -27376,6 +27401,13 @@
                     },
                     "name": {
                       "type": "string"
+                    },
+                    "attributes": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "additionalProperties": true
                     },
                     "version": {
                       "type": "string"
@@ -27413,6 +27445,7 @@
                   "required": [
                     "id",
                     "name",
+                    "attributes",
                     "version",
                     "createdAt",
                     "updatedAt"

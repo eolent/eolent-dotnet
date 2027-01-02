@@ -21,7 +21,7 @@ public sealed class FieldInput
     public required string Name { get; init; }
 
     /// <summary>The type.</summary>
-    [Description("One of string, text, int, long, decimal, bool, date, datetime, guid, secret. A text is a long text: a textarea on the screens, no column of a list, left out of the items of a list by the API, never the name of a row and no key; it takes no values. A secret is a value of the record that is written and never read (hub spec/settings.md section 2a): its name ends in Password, Secret, Token, ApiKey or PrivateKey, ignoring case (or is one of these), it takes no other field option but required, it is not for a lookup entity, and with ui the call is refused; the tool checks these and refuses the call before anything is written.")]
+    [Description("One of string, text, json, int, long, decimal, bool, date, datetime, guid, secret. A json is a JSON field (spec/api-conventions.md section 4): an object of any shape, a text area of JSON on the screens, left out of the items of a list, never sorted or filtered, never the name of a row and no key; it takes no values. A text is a long text: a textarea on the screens, no column of a list, left out of the items of a list by the API, never the name of a row and no key; it takes no values. A secret is a value of the record that is written and never read (hub spec/settings.md section 2a): its name ends in Password, Secret, Token, ApiKey or PrivateKey, ignoring case (or is one of these), it takes no other field option but required, it is not for a lookup entity, and with ui the call is refused; the tool checks these and refuses the call before anything is written.")]
     public required string Type { get; init; }
 
     /// <summary>Whether a value is required.</summary>
@@ -29,7 +29,7 @@ public sealed class FieldInput
     public bool? Required { get; init; }
 
     /// <summary>The length of a string.</summary>
-    [Description("The longest text, for a string field (default 100) or a text field (default 20000, at most 40000).")]
+    [Description("The longest text, for a string field (default 100), a text field or a json field (default 20000, at most 40000).")]
     public int? Length { get; init; }
 
     /// <summary>The digits of a decimal.</summary>

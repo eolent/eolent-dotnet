@@ -111,6 +111,14 @@ public sealed class PostgreSqlVersioningTests(PostgreSqlFixture fixture) : Versi
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
 }
 
+/// <summary>The JSON field contract on a real PostgreSQL.</summary>
+[Collection("postgresql")]
+[Trait("Category", "Database")]
+public sealed class PostgreSqlJsonFieldTests(PostgreSqlFixture fixture) : JsonFieldContract
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
+}
+
 /// <summary>The soft delete contract on a real PostgreSql.</summary>
 [Collection("postgresql")]
 [Trait("Category", "Database")]

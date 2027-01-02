@@ -335,7 +335,7 @@ internal static class ApiTestGenerator
 
             """
             : string.Empty;
-        var usings = (secretTest.Length > 0 ? "using System.Linq;\n" : string.Empty) + (entity.Update || entity.SoftDelete ? "using System.Net.Http;\n" : string.Empty) + "using System.Threading.Tasks;\n" + (targets.Count > 0 || !entity.Create || entity.Lookup || entity.Secrets.Count > 0 ? "using @Ns@.Domain;\n" : string.Empty);
+        var usings = (secretTest.Length > 0 ? "using System.Linq;\n" : string.Empty) + (entity.Update || entity.SoftDelete ? "using System.Net.Http;\n" : string.Empty) + "using System.Threading.Tasks;\n" + (entity.ClientFields.Any(static f => f.IsJson) ? "using Eolent.Kernel.Domain;\n" : string.Empty) + (targets.Count > 0 || !entity.Create || entity.Lookup || entity.Secrets.Count > 0 ? "using @Ns@.Domain;\n" : string.Empty);
         return $$"""
             using System;
             {{(entity.Create || entity.Update ? "using System.Collections.Generic;\n" : string.Empty)}}using System.Net;

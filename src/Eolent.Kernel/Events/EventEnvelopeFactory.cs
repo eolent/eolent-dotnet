@@ -3,6 +3,9 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
+using Eolent.Kernel.Domain;
 using Eolent.Kernel.Identifiers;
 using Eolent.Kernel.Loading;
 using Eolent.Kernel.Manifests;
@@ -17,7 +20,7 @@ namespace Eolent.Kernel.Events;
 /// </summary>
 public sealed class EventEnvelopeFactory
 {
-    private static readonly JsonSerializerOptions DataOptions = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions DataOptions = new(JsonSerializerDefaults.Web) { Converters = { new JsonFieldWithoutSecrets() } };
 
     private readonly IModuleCatalog _catalog;
     private readonly IIdGenerator _ids;
@@ -211,4 +214,13 @@ public sealed class EventEnvelopeFactory
                 return null;
         }
     }
+}
+
+// A JSON field in the data of an event goes without its secret members (spec/api-conventions.md section 4); a secret anywhere else still refuses the event.
+internal sealed class JsonFieldWithoutSecrets : JsonConverter<JsonField>
+{
+    public override JsonField? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) => throw new NotSupportedException("Events are written, not read, with these options.");
+
+    public override void Write(Utf8JsonWriter writer, JsonField value, JsonSerializerOptions options)
+        => Audit.AuditRedaction.WithoutSecrets(JsonNode.Parse(value.Text))!.WriteTo(writer);
 }

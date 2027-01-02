@@ -124,7 +124,7 @@ public sealed class LineNumber : ITenantScoped, IRequiresNumber
     }
 }
 
-public sealed record CreateCustomer(string Code, string Name, string? Note = null, Guid? ReferredById = null, Guid? SellerId = null);
+public sealed record CreateCustomer(string Code, string Name, string? Note = null, Guid? ReferredById = null, Guid? SellerId = null, JsonField? Profile = null);
 
 public sealed record CreateInvoice(Guid CustomerId, string Number, decimal Total, DateOnly IssuedOn, DateTimeOffset? PaidAt = null, Guid? SellerId = null, decimal? DiscountRate = null);
 
@@ -320,7 +320,7 @@ internal static class SalesWriters
         switches.Creates++;
         var db = services.GetRequiredService<LoadContext>();
         var ids = services.GetRequiredService<IIdGenerator>();
-        var customer = new Customer { Id = switches.OwnId ? Guid.CreateVersion7() : ids.NewId(), Code = request.Code, Name = request.Name, Note = request.Note, ReferredById = request.ReferredById, SellerId = request.SellerId };
+        var customer = new Customer { Id = switches.OwnId ? Guid.CreateVersion7() : ids.NewId(), Code = request.Code, Name = request.Name, Note = request.Note, ReferredById = request.ReferredById, SellerId = request.SellerId, Profile = request.Profile };
         db.Customers.Add(customer);
         if (switches.AssignNumber)
         {
@@ -375,7 +375,7 @@ internal static class SalesWriters
 
         var db = services.GetRequiredService<LoadContext>();
         var customer = await db.Customers.SingleAsync(c => c.Id == record.Id, cancellationToken);
-        (customer.Code, customer.Name, customer.Note, customer.ReferredById, customer.SellerId) = (request.Code, request.Name, request.Note, request.ReferredById, request.SellerId);
+        (customer.Code, customer.Name, customer.Note, customer.ReferredById, customer.SellerId, customer.Profile) = (request.Code, request.Name, request.Note, request.ReferredById, request.SellerId, request.Profile);
         await services.GetRequiredService<IUnitOfWork>().CommitAsync(cancellationToken);
     }
 

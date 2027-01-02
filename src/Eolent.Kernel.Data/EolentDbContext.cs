@@ -5,6 +5,7 @@ using System.Linq.Expressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Eolent.Kernel.Authorization;
+using Eolent.Kernel.Domain;
 using Eolent.Kernel.Errors;
 using Eolent.Kernel.Jobs;
 using Eolent.Kernel.Loading;
@@ -124,6 +125,8 @@ public abstract class EolentDbContext : DbContext
         configurationBuilder.Conventions.Add(_ => new BoundTenantModelConvention(this, _catalog));
         var sqlServer = Database.ProviderName?.Contains("SqlServer", StringComparison.Ordinal) == true;
         configurationBuilder.Conventions.Add(_ => new ExactTextMapping.Convention(sqlServer));
+        configurationBuilder.Properties<JsonField>().HaveConversion<JsonFieldToString, JsonFieldComparer>();
+        configurationBuilder.Conventions.Add(_ => new JsonFieldModelConvention(Database.ProviderName));
         configurationBuilder.Conventions.Add(_ => new LinesModelConvention(_catalog));
     }
 

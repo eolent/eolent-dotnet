@@ -158,3 +158,17 @@ public sealed class Memo : ITenantScoped, IVersioned, ISoftDeletable
 
     public Guid? DeletedBy { get; set; }
 }
+
+/// <summary>A record with JSON fields: one that is required and one that is not.</summary>
+public sealed class Profile : ITenantScoped, IVersioned
+{
+    public Guid Id { get; set; }
+
+    public Guid TenantId { get; set; }
+
+    public JsonField Data { get; set; } = JsonField.Parse("{}");
+
+    public JsonField? Extra { get; set; }
+
+    public string Version { get; set; } = string.Empty;
+}

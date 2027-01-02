@@ -107,6 +107,23 @@ internal static partial class WebTool
             ? $"{field} is a long text, and the screens of this application's @eolent/web ({version}) would give the list a column of it: they need {FirstLongTextWebVersion} or later. Raise EolentVersion in Directory.Packages.props, or leave out --ui"
             : null;
 
+    /// <summary>The first @eolent/web that knows the field type <c>json</c>; an older one refuses the definition.</summary>
+    internal const string FirstJsonWebVersion = "0.2.0-alpha.21";
+
+    /// <summary>Why the screens of the JSON field <paramref name="field"/> cannot be written with @eolent/web of <paramref name="version"/> (no <c>EOLENT_WEB_PACKAGE</c>); null when they can.</summary>
+    internal static string? JsonProblem(string field, string version)
+        => CannotShowJson(version)
+            ? $"{field} is a JSON field, and the screens of this application's @eolent/web ({version}) cannot show it: they need {FirstJsonWebVersion} or later. Raise EolentVersion in Directory.Packages.props, or leave out --ui"
+            : null;
+
+    /// <summary>What the report of a definition with a JSON field says to an application whose @eolent/web cannot read it; null when it can.</summary>
+    internal static string? JsonNote(string entity, string version)
+        => CannotShowJson(version)
+            ? $"the definition of {entity} has a field of the type json, which this application's @eolent/web ({version}) does not know: it writes no screens of {entity} (and leaves its section off other records) until you raise EolentVersion in Directory.Packages.props to {FirstJsonWebVersion} or later"
+            : null;
+
+    private static bool CannotShowJson(string version) => Environment("EOLENT_WEB_PACKAGE") is not { Length: > 0 } && IsOlder(version, FirstJsonWebVersion);
+
     /// <summary>The first @eolent/web that keeps a read-only field out of the forms.</summary>
     internal const string FirstReadOnlyWebVersion = "0.2.0-alpha.21";
 
