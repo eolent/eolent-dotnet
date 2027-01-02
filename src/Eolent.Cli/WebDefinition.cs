@@ -8,6 +8,9 @@ using System.Text.Json.Nodes;
 
 namespace Eolent.Cli;
 
+/// <summary>What the screens call an entity and its fields (by their wire names), where the names do not read well.</summary>
+internal sealed record ScreenLabels(string One, string Many, IReadOnlyDictionary<string, string> Fields);
+
 /// <summary>
 /// The entity definition that <c>@eolent/web</c> writes an entity's screens from (its <c>definition.schema.json</c>), with
 /// the names this command line serves the entity under (docs/plans/web-delegation.md): the API path is the plural in
@@ -131,7 +134,7 @@ internal static class WebDefinition
     /// The definition of <paramref name="entity"/> as the file holds it (two-space indentation, a final newline), of <paramref name="version"/>: version 1 has no values, default or plural of a
     /// reference (the screens then show a text box and the referred record's id; the server still checks the values).
     /// </summary>
-    public static string Text(string module, EntityDefinition entity, IReadOnlyDictionary<string, ReferenceTarget> targets, int version = Version, bool attachments = false, bool import = false, bool imported = false, bool createdAt = true, bool search = true, bool listFilters = true, IReadOnlyList<string>? sameRecordAs = null, string? display = null, IReadOnlyList<string>? columns = null, bool history = false, IReadOnlyList<string>? bulk = null, bool menu = true)
+    public static string Text(string module, EntityDefinition entity, IReadOnlyDictionary<string, ReferenceTarget> targets, int version = Version, bool attachments = false, bool import = false, bool imported = false, bool createdAt = true, bool search = true, bool listFilters = true, IReadOnlyList<string>? sameRecordAs = null, string? display = null, IReadOnlyList<string>? columns = null, bool history = false, IReadOnlyList<string>? bulk = null, bool menu = true, ScreenLabels? labels = null)
     {
         ArgumentNullException.ThrowIfNull(entity);
         ArgumentNullException.ThrowIfNull(targets);
@@ -143,6 +146,12 @@ internal static class WebDefinition
             json.WriteString("module", module);
             json.WriteString("entity", entity.Name);
             json.WriteString("plural", entity.Plural);
+            if (labels is not null)
+            {
+                json.WriteString("label", labels.One);
+                json.WriteString("pluralLabel", labels.Many);
+            }
+
             json.WriteString("apiPath", entity.Route.Segment);
             json.WriteString("idParam", entity.Route.IdParam);
             json.WriteString("operationPrefix", char.ToLowerInvariant(module[0]) + module[1..] + entity.Plural);
@@ -176,6 +185,11 @@ internal static class WebDefinition
             {
                 json.WriteStartObject();
                 json.WriteString("name", field.Wire);
+                if (labels?.Fields.GetValueOrDefault(field.Wire) is { } label)
+                {
+                    json.WriteString("label", label);
+                }
+
                 json.WriteString("type", TypeName(field.Type));
                 json.WriteBoolean("required", field.Required);
                 // The places of an amount, so that the screens write 879.00, and no grouping for a number people use (an order number): 1238, not 1,238.
@@ -314,6 +328,11 @@ internal static class WebDefinition
 
                 json.WriteStartObject(field.Wire);
                 json.WriteString("entity", target.Entity);
+                if (target.Label is not null)
+                {
+                    json.WriteString("label", target.Label);
+                }
+
                 json.WriteString("apiPath", target.ApiPath);
                 json.WriteString("idParam", target.IdParam);
                 json.WriteString("display", target.Display);
@@ -472,7 +491,8 @@ internal static class WebDefinition
             return display is null
                 ? null
                 : new ReferenceTarget(target, root.GetProperty("plural").GetString()!, root.GetProperty("apiPath").GetString()!, root.GetProperty("idParam").GetString()!, display,
-                    root.TryGetProperty("lookup", out var lookup) && lookup.ValueKind == JsonValueKind.True);
+                    root.TryGetProperty("lookup", out var lookup) && lookup.ValueKind == JsonValueKind.True,
+                    Label: root.TryGetProperty("label", out var label) ? label.GetString() : null);
         }
         catch (Exception exception) when (exception is JsonException or KeyNotFoundException or InvalidOperationException)
         {

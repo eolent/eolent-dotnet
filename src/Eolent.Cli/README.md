@@ -129,11 +129,12 @@ What you edit in the JSON report:
 | `tables[].decision` | `skip` leaves a table out |
 | `tables[].key.shown` | where the report asks: `answer` `yes` or `no` (people use the key as a number), `property` (`number`); after `yes` a read-only field that names the record and is searched, sorted and filtered by; the number of a 64-bit key is a string of its digits in the API, of a smaller key an integer |
 | `tables[].columns[]` | `property` (the field's name), `use` (`skip` to leave a column out, `readOnly`), `codes[].name`, `timestamp.confirmed`, `required.answer` (`request`, `fixed` with `value`, `timeOfCreate`, `timeOfChange`), `declaredReference` (`table`, `answer`: `yes` or `no`) |
+| `labels` | what the screens call the entities and fields: `entities.<Entity>.one` and `many`, `fields.<table>.<column>`, any text of at most 60 characters. Proposed from what Django calls a model, short column comments and the words of the names; nothing is translated. `language` (`en`, `other`) says whether an English plural is proposed |
 | `entities[]` | names, `requiredParts` and `optionalParts` (`chosenBy`, `value`) of a record over several tables, `writing`, `delete`, `displayField`, `columns` (of the list after the one that names the record, in your order; absent, they are chosen), `searchBy` (the texts that `q` searches besides what names the record; absent, the text columns of the list that are a code or a number by their name or unique alone; never a column with a list of values), `sortBy` and `filterBy` (what the list is sorted and filtered by besides `id`: property names, `createdAt`, `updatedAt`) |
 | `compatibility[].answer` | `safe` or `breaks` |
 | `tables[].adoption.version` | on SQL Server, `absent` declines the `eolent_version` column (no `ETag` then) |
 
-`--describe <file>` takes names and the meaning of codes from a description, without touching what you changed:
+`--describe <file>` takes names, labels (`label`, `pluralLabel` of a table, `label` of a column) and the meaning of codes from a description, without touching what you changed:
 
 ```json
 { "tables": {
