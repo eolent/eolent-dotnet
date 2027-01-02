@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Linq;
 using System.Text.Json;
 using System.Threading;
@@ -109,10 +108,15 @@ namespace Eolent.Samples.Minimal
         private static readonly ListQuerySpec Spec = new()
         {
             Filterable = [SoftDeleteEndpoints.DeletedFilter],
-            Sortable = ["createdAt"],
+            Sortable = ["createdAt", "code"],
             DefaultSort = new ListSort("createdAt", Descending: true),
             Searchable = true,
         };
+
+        // A note may be without a code: notes without one come last, in both directions.
+        private static readonly ListOrder<Note> Order = new ListOrder<Note>(static n => n.Id)
+            .By("createdAt", static n => n.CreatedAt)
+            .ByOptional("code", static n => n.Code);
 
         public static IEndpointRouteBuilder MapEolentNotes(this IEndpointRouteBuilder endpoints)
         {
@@ -334,31 +338,28 @@ namespace Eolent.Samples.Minimal
                 notes = notes.Where(n => n.Title.Contains(search) || (n.Code != null && n.Code.Contains(search)));
             }
 
-            var descending = request.Sort[0].Descending;
+            if (request.Sort.Count > 1)
+            {
+                throw new EolentValidationException([ValidationItem.InvalidParameter("sort")]);
+            }
+
+            var sort = request.Sort[0];
             var cancellation = context.RequestAborted;
             int? total = request.IncludeTotal ? await notes.CountAsync(cancellation).ConfigureAwait(false) : null;
             var position = request.Cursor is null ? null : codec.Decode(CursorPurpose, request, request.Cursor);
-            if (position is not null)
+            var after = Guid.Empty;
+            if (position is not null && (position.Count != 2 || !Guid.TryParse(position[1], out after)))
             {
-                if (position.Count != 2 || !Guid.TryParse(position[1], out var after)
-                    || !DateTimeOffset.TryParse(position[0], CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var created))
-                {
-                    throw new EolentValidationException([ValidationItem.InvalidParameter("cursor")]);
-                }
-
-                notes = descending
-                    ? notes.Where(n => n.CreatedAt < created || (n.CreatedAt == created && n.Id.CompareTo(after) < 0))
-                    : notes.Where(n => n.CreatedAt > created || (n.CreatedAt == created && n.Id.CompareTo(after) > 0));
+                throw new EolentValidationException([ValidationItem.InvalidParameter("cursor")]);
             }
 
-            var ordered = descending ? notes.OrderByDescending(static n => n.CreatedAt).ThenByDescending(static n => n.Id) : notes.OrderBy(static n => n.CreatedAt).ThenBy(static n => n.Id);
-            var rows = await ordered.Take(request.Limit + 1).ToListAsync(cancellation).ConfigureAwait(false);
+            var rows = await Order.Apply(notes, sort.Property, !sort.Descending, position?[0], after).Take(request.Limit + 1).ToListAsync(cancellation).ConfigureAwait(false);
             var page = rows.Take(request.Limit).ToList();
             string? next = null;
             if (rows.Count > request.Limit)
             {
                 var last = page[^1];
-                next = codec.Encode(CursorPurpose, request, [last.CreatedAt.UtcDateTime.ToString("O", CultureInfo.InvariantCulture), last.Id.ToString()]);
+                next = codec.Encode(CursorPurpose, request, [Order.KeyOf(last, sort.Property), last.Id.ToString()]);
             }
 
             return Results.Json(new ListResponse<NoteResponse>([.. page.Select(Show)], next, total));
