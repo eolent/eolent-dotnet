@@ -73,14 +73,17 @@ internal static class ImportMarkdown
             Line();
             Line("## Names on the screens");
             Line();
-            Line("The screens use these names as they are. An entity is named after its table and its plural is made the English way, so read them over and correct `entities[].name` and `plural` before `--generate`. A field is labelled with its property name (the column Field under Tables): change `property` where it does not read well. Where a record is named by a short code of its identifier, set `entities[].displayField` to a text of it, or answer `key.shown` with yes where people use its number.");
+            Line("The screens call the entities and fields what `labels` in the report says, and the report proposes it: what Django calls a model, a short comment on a column, else the words of the name. Read them over and correct them there, in one place, before `--generate`: `labels.entities.<Entity>.one` and `many`, and `labels.fields.<table>.<column>`. A label is any text in your language, such as `Itens de venda`; it changes no name of the API. **Nothing is translated.** `labels.language` is `en` or `other`: with `other` no plural is made, and `many` is the same as `one` until you write it. Where a record is named by a short code of its identifier, set `entities[].displayField` to a text of it, or answer `key.shown` with yes where people use its number.");
             Line();
-            Line("| One | Many | A record is named by |");
-            Line("|---|---|---|");
+            Line($"Language of the names: `{report.Labels?.Language ?? ImportLabels.English}`.");
+            Line();
+            Line("| Entity | One | Many | A record is named by |");
+            Line("|---|---|---|---|");
             foreach (var entity in report.Entities)
             {
                 var named = entity.DisplayField ?? (report.Table(entity.Root)?.Key?.Shown is { Answer: "yes" } number ? number.Property : "a short code of its identifier");
-                Line($"| {entity.Name} | {entity.Plural} | {Cell(named)} |");
+                var label = report.Labels?.Entities.GetValueOrDefault(entity.Name);
+                Line($"| {entity.Name} ({entity.Plural}) | {Cell(label?.One)} | {Cell(label?.Many)} | {Cell(named)} |");
             }
 
             Line();

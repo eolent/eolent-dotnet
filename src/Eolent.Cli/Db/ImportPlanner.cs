@@ -77,6 +77,9 @@ internal static class ImportPlanner
         }
 
         var result = input.Previous is null ? described : Merge(input.Previous, auto, described, input.Chosen);
+        result.Labels = input.Previous is null
+            ? ImportLabels.Propose(result, input.Schema, input.Description)
+            : ImportLabels.Merge(input.Previous, result, input.Schema, input.Description);
         Finish(result, auto, input);
         return result;
     }
@@ -1174,6 +1177,10 @@ internal static class ImportPlanner
             problems.AddRange(properties.Select(p => $"{entity.Name}: two columns give the property {p}; rename one"));
         }
 
+        problems.AddRange((report.Labels?.Entities.SelectMany(static e => new[] { (e.Key, e.Value.One), (e.Key, e.Value.Many) }) ?? [])
+            .Concat(report.Labels?.Fields.Select(static f => (f.Key, f.Value)) ?? [])
+            .Where(static l => !ImportLabels.IsLabel(l.Item2))
+            .Select(static l => $"labels, {l.Item1}: a label is one line of at most 60 characters, without quotes, backslashes, braces, $ or < >"));
         problems.AddRange(ListedWithoutEntity(report, unheld));
         problems.AddRange(Unsortable(report));
         problems.AddRange(Cycles(report, auto, schema));

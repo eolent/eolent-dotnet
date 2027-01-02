@@ -672,7 +672,8 @@ internal static class ImportGenerator
             }
 
             var target = module.Entities.First(e => e.Name == reference.Entity);
-            targets[reference.Property.Name] = new ReferenceTarget(target.Name, target.Plural, ApiRoute.SegmentOf(target.Plural), ApiRoute.IdParamOf(target.Name), target.Display?.Wire ?? "id", false);
+            targets[reference.Property.Name] = new ReferenceTarget(target.Name, target.Plural, ApiRoute.SegmentOf(target.Plural), ApiRoute.IdParamOf(target.Name), target.Display?.Wire ?? "id", false,
+                Label: module.Report.Labels?.Entities.GetValueOrDefault(target.Name)?.One);
         }
 
         var definition = new EntityDefinition(entity.Name, entity.Plural, fields, Delete: entity.Deletable, Create: entity.Writable, Update: entity.Writable);
@@ -684,7 +685,28 @@ internal static class ImportGenerator
             menu: !ReachedThroughParts(module, entity),
             // The screens would otherwise pick a text field of their own, also one that may be empty.
             display: entity.Display?.Wire ?? "id",
-            columns: entity.Columns));
+            columns: entity.Columns,
+            labels: Labels(module.Report, entity)));
+    }
+
+    private static ScreenLabels? Labels(ImportReport report, GenEntity entity)
+    {
+        if (report.Labels is not { } labels)
+        {
+            return null;
+        }
+
+        var said = labels.Entities.GetValueOrDefault(entity.Name);
+        var fields = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var property in entity.Properties)
+        {
+            if (labels.Fields.GetValueOrDefault(ImportLabels.Key(property.Part.Table.Source.Table, property.Column.Source.Column)) is { } label)
+            {
+                fields[property.Wire] = label;
+            }
+        }
+
+        return new ScreenLabels(said?.One ?? ImportLabels.Words(entity.Name) ?? entity.Name, said?.Many ?? ImportLabels.Words(entity.Plural) ?? entity.Plural, fields);
     }
 
     private static bool FiltersByReferences(GenEntity entity) => entity.References.All(r => entity.Filters.Any(f => f.Reference == r));

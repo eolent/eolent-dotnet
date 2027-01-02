@@ -47,6 +47,10 @@ internal sealed class ImportReport
 
     public List<ReportEntity> Entities { get; set; } = [];
 
+    /// <summary>What the screens call the entities and fields: proposals that the owner corrects here.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ReportLabels? Labels { get; set; }
+
     public List<ReportTable> Tables { get; set; } = [];
 
     public ReportSpace Space { get; set; } = new();
@@ -151,6 +155,25 @@ internal sealed class ReportEntity
             yield return part.Table;
         }
     }
+}
+
+internal sealed class ReportLabels
+{
+    /// <summary><c>en</c> or <c>other</c>: the language of the names, which says whether a plural is proposed. The owner's to change.</summary>
+    public string Language { get; set; } = ImportLabels.English;
+
+    /// <summary>By the entity's name: what one record and several of them are called.</summary>
+    public SortedDictionary<string, ReportEntityLabel> Entities { get; set; } = new(System.StringComparer.Ordinal);
+
+    /// <summary>By <c>table.column</c>: what the field is called.</summary>
+    public SortedDictionary<string, string> Fields { get; set; } = new(System.StringComparer.Ordinal);
+}
+
+internal sealed class ReportEntityLabel
+{
+    public string One { get; set; } = "";
+
+    public string Many { get; set; } = "";
 }
 
 internal sealed class ReportPart
@@ -401,6 +424,11 @@ internal sealed class TableDescription
 
     public string? Plural { get; set; }
 
+    /// <summary>What the screens call one record, in any language: "Itens de venda".</summary>
+    public string? Label { get; set; }
+
+    public string? PluralLabel { get; set; }
+
     public PartDescription? PartOf { get; set; }
 
     public Dictionary<string, ColumnDescription> Columns { get; set; } = [];
@@ -416,6 +444,8 @@ internal sealed class PartDescription
 internal sealed class ColumnDescription
 {
     public string? Property { get; set; }
+
+    public string? Label { get; set; }
 
     public Dictionary<string, string> Codes { get; set; } = [];
 }
