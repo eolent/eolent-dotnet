@@ -41,6 +41,8 @@ public sealed class Listed : ITenantScoped
     public DateTimeOffset At { get; set; }
 
     public int? Rank { get; set; }
+
+    public string? Note { get; set; }
 }
 
 /// <summary>Holds amounts of money: the contract of the money mapping.</summary>

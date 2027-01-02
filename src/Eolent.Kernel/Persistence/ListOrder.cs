@@ -8,7 +8,7 @@ namespace Eolent.Kernel.Persistence;
 
 /// <summary>
 /// The properties a list can be sorted by, and keyset paging in any of them: stable under inserts, with no offset to skip. The id breaks ties between items that have the same value, in the same direction.
-/// A property that can be sorted by must always have a value.
+/// A property added with <see cref="By{TKey}"/> must always have a value; one that may be empty is added with <c>ByOptional</c>, and the items without a value come last in both directions.
 /// </summary>
 /// <typeparam name="T">The type of an item.</typeparam>
 public sealed class ListOrder<T>
@@ -37,7 +37,33 @@ public sealed class ListOrder<T>
     {
         ArgumentException.ThrowIfNullOrEmpty(name);
         ArgumentNullException.ThrowIfNull(key);
-        _properties.Add(name, new Property<TKey>(key));
+        _properties.Add(name, new Property<TKey>(key, static text => TKey.Parse(text, CultureInfo.InvariantCulture), optional: false));
+        return this;
+    }
+
+    /// <summary>Adds a text to sort by that an item may be without. Items without it come last, ascending and descending.</summary>
+    /// <param name="name">Its name in the <c>sort</c> parameter.</param>
+    /// <param name="key">The property; null where the item has no value (also when the row that would hold it is not there).</param>
+    /// <returns>This order.</returns>
+    public ListOrder<T> ByOptional(string name, Expression<Func<T, string?>> key)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(name);
+        ArgumentNullException.ThrowIfNull(key);
+        _properties.Add(name, new Property<string?>(key, static text => text, optional: true));
+        return this;
+    }
+
+    /// <summary>Adds a number, a date or an instant to sort by that an item may be without. Items without it come last, ascending and descending.</summary>
+    /// <typeparam name="TKey">Its type.</typeparam>
+    /// <param name="name">Its name in the <c>sort</c> parameter.</param>
+    /// <param name="key">The property; null where the item has no value (also when the row that would hold it is not there).</param>
+    /// <returns>This order.</returns>
+    public ListOrder<T> ByOptional<TKey>(string name, Expression<Func<T, TKey?>> key)
+        where TKey : struct, IParsable<TKey>
+    {
+        ArgumentException.ThrowIfNullOrEmpty(name);
+        ArgumentNullException.ThrowIfNull(key);
+        _properties.Add(name, new Property<TKey?>(key, static text => TKey.Parse(text, CultureInfo.InvariantCulture), optional: true));
         return this;
     }
 
@@ -54,7 +80,10 @@ public sealed class ListOrder<T>
         return Of(name).Apply(items, _id, ascending, afterKey, afterId);
     }
 
-    /// <summary>The value of the property of an item as text: with its identifier, the position after it.</summary>
+    /// <summary>
+    /// The value of the property of an item as text: with its identifier, the position after it. For a property added with <c>ByOptional</c> the text is empty where the item has no value, and starts with <c>=</c> where it has one,
+    /// so that an empty text and no value stay apart.
+    /// </summary>
     /// <param name="item">The item.</param>
     /// <param name="name">The property.</param>
     /// <returns>The value.</returns>
@@ -82,42 +111,69 @@ public sealed class ListOrder<T>
         public abstract string Text(T item);
     }
 
-    private sealed class Property<TKey>(Expression<Func<T, TKey>> key) : Property
-        where TKey : IParsable<TKey>
+    private sealed class Property<TKey>(Expression<Func<T, TKey>> key, Func<string, TKey> parse, bool optional) : Property
     {
+        private const char Present = '=';
+
         private readonly Func<T, TKey> _read = key.Compile();
 
         public override IQueryable<T> Apply(IQueryable<T> items, Expression<Func<T, Guid>> id, bool ascending, string? afterKey, Guid afterId)
         {
+            var item = key.Parameters[0];
+            var none = optional ? Expression.Equal(key.Body, Expression.Constant(null, typeof(TKey))) : null;
             if (afterKey is not null)
             {
-                var item = key.Parameters[0];
-                var last = Captured(TKey.Parse(afterKey, CultureInfo.InvariantCulture));
                 var lastId = Captured(afterId);
                 var idOfItem = new Swap(id.Parameters[0], item).Visit(id.Body);
-                var compareIds = Expression.Call(idOfItem, nameof(Guid.CompareTo), null, lastId);
-                Expression beyond = typeof(TKey) == typeof(string)
-                    ? Compared(Expression.Call(typeof(string), nameof(string.Compare), null, key.Body, last), ascending)
-                    : ascending ? Expression.GreaterThan(key.Body, last) : Expression.LessThan(key.Body, last);
-                var after = Expression.OrElse(beyond, Expression.AndAlso(Expression.Equal(key.Body, last), Compared(compareIds, ascending)));
+                var beyondId = Compared(Expression.Call(idOfItem, nameof(Guid.CompareTo), null, lastId), ascending);
+                Expression after;
+                if (optional && afterKey.Length == 0)
+                {
+                    // The last item of the page before has no value: only items without one follow it.
+                    after = Expression.AndAlso(none!, beyondId);
+                }
+                else
+                {
+                    var last = Captured(parse(optional ? Value(afterKey) : afterKey));
+                    Expression beyond = typeof(TKey) == typeof(string)
+                        ? Compared(Expression.Call(typeof(string), nameof(string.Compare), null, key.Body, last), ascending)
+                        : ascending ? Expression.GreaterThan(key.Body, last) : Expression.LessThan(key.Body, last);
+                    after = Expression.OrElse(beyond, Expression.AndAlso(Expression.Equal(key.Body, last), beyondId));
+
+                    // The items without a value come after every value, whichever the direction.
+                    after = optional ? Expression.OrElse(after, none!) : after;
+                }
+
                 items = items.Where(Expression.Lambda<Func<T, bool>>(after, item));
             }
 
-            return ascending ? items.OrderBy(key).ThenBy(id) : items.OrderByDescending(key).ThenByDescending(id);
+            if (!optional)
+            {
+                return ascending ? items.OrderBy(key).ThenBy(id) : items.OrderByDescending(key).ThenByDescending(id);
+            }
+
+            // A database puts the empty values first or last by itself, and not all alike: whether there is a value is ordered first, and false comes before true.
+            var empty = items.OrderBy(Expression.Lambda<Func<T, bool>>(none!, item));
+            return ascending ? empty.ThenBy(key).ThenBy(id) : empty.ThenByDescending(key).ThenByDescending(id);
         }
 
         public override string Text(T item)
         {
             var value = _read(item);
-            return value switch
+            var text = value switch
             {
+                null => null,
                 DateTimeOffset at => at.ToString("O", CultureInfo.InvariantCulture),
                 DateTime local => local.ToString("O", CultureInfo.InvariantCulture),
                 DateOnly day => day.ToString("O", CultureInfo.InvariantCulture),
                 IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture),
-                _ => value.ToString() ?? string.Empty,
+                _ => value.ToString(),
             };
+            return !optional ? text ?? string.Empty : text is null ? string.Empty : Present + text;
         }
+
+        private static string Value(string afterKey)
+            => afterKey[0] == Present ? afterKey[1..] : throw new FormatException("The position of an optional property is not one that KeyOf wrote.");
 
         private static BinaryExpression Compared(Expression comparison, bool ascending)
             => ascending ? Expression.GreaterThan(comparison, Expression.Constant(0)) : Expression.LessThan(comparison, Expression.Constant(0));

@@ -136,6 +136,10 @@ public abstract class KeysetPagingContract
     [InlineData("day", true)]
     [InlineData("at", false)]
     [InlineData("at", true)]
+    [InlineData("rank", false)]
+    [InlineData("rank", true)]
+    [InlineData("note", false)]
+    [InlineData("note", true)]
     public async Task The_list_order_of_the_kernel_pages_in_any_of_its_properties(string property, bool ascending)
     {
         var database = Guid.NewGuid().ToString();
@@ -146,7 +150,9 @@ public abstract class KeysetPagingContract
             .By("title", static x => x.Title)
             .By("amount", static x => x.Amount)
             .By("day", static x => x.Day)
-            .By("at", static x => x.At);
+            .By("at", static x => x.At)
+            .ByOptional("rank", static x => x.Rank)
+            .ByOptional("note", static x => x.Note);
         await using var read = Context(database);
         var expected = await order.Apply(read.Listed.AsNoTracking(), property, ascending).Select(static x => x.Id).ToListAsync();
 
@@ -166,6 +172,14 @@ public abstract class KeysetPagingContract
 
         Assert.Equal(9, expected.Distinct().Count());
         Assert.Equal(expected, seen);
+
+        // The rows without a value come last, whichever the direction.
+        if (property is "rank" or "note")
+        {
+            var rows = await read.Listed.AsNoTracking().ToDictionaryAsync(static x => x.Id);
+            var empty = seen.Select(id => property == "rank" ? rows[id].Rank is null : rows[id].Note is null).ToList();
+            Assert.Equal(empty.Order(), empty);
+        }
     }
 
     [Fact]
@@ -204,6 +218,8 @@ public abstract class KeysetPagingContract
                 Day = new DateOnly(2026, 1, 1 + (i / 3)),
                 At = Start.AddMinutes(i < 6 ? i : 30),
                 Rank = i == 0 ? 1 : i == 1 ? 2 : null,
+                // An empty text is a value; a page boundary falls among equal texts and between the values and the rows without one.
+                Note = i < 2 ? string.Empty : i < 5 ? "same" : null,
             });
         }
 

@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 
 namespace Eolent.Cli.Tests;
@@ -350,10 +351,13 @@ public sealed class EntityAddTests : IDisposable
     [Fact]
     public async Task A_list_is_sorted_and_filtered_by_the_fields_asked_for()
     {
-        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--field", "limit:decimal:required", "--field", "since:date:filterable", "--field", "code:string", "--sortable", "limit", "--filterable", "code"));
+        Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--field", "limit:decimal:required", "--field", "since:date:filterable", "--field", "code:string", "--field", "due:date", "--sortable", "limit", "--sortable", "due", "--filterable", "code"));
         var module = Path.Combine(_root, "src", "Acme.Billing");
         var endpoints = File.ReadAllText(Path.Combine(module, "Acme.Billing.Api", "CustomerEndpoints.cs"));
-        Assert.Contains("Sortable = [\"createdAt\", \"name\", \"limit\"],", endpoints, StringComparison.Ordinal);
+        Assert.Contains("Sortable = [\"createdAt\", \"name\", \"limit\", \"due\"],", endpoints, StringComparison.Ordinal);
+        var order = File.ReadAllText(Path.Combine(module, "Acme.Billing.Application", "CustomerStore.cs"));
+        Assert.Contains(".By(\"limit\", static e => e.Limit)", order, StringComparison.Ordinal);
+        Assert.Contains(".ByOptional(\"due\", static e => e.Due)", order, StringComparison.Ordinal);
         Assert.Contains("new ListFilterSpec(\"since\", ListFilterType.Date, Range: true), new ListFilterSpec(\"code\", ListFilterType.Text)]", endpoints, StringComparison.Ordinal);
         Assert.Contains("request.ValuesOf<DateOnly>(\"since\"), request.TextsOf(\"code\"), request.Search, sort.Property, !sort.Descending);", endpoints, StringComparison.Ordinal);
         var store = File.ReadAllText(Path.Combine(module, "Acme.Billing.Infrastructure", "CustomerStore.cs"));
@@ -366,7 +370,6 @@ public sealed class EntityAddTests : IDisposable
     [InlineData("--sortable", "note", "cannot be sortable: a list is not sorted by a secret, a JSON field or long text")]
     [InlineData("--sortable", "apiToken", "cannot be sortable: a list is not sorted by a secret, a JSON field or long text")]
     [InlineData("--sortable", "done", "cannot be sortable: a yes-or-no or an id gives no order")]
-    [InlineData("--sortable", "due", "add :required")]
     [InlineData("--filterable", "note", "cannot be filterable")]
     [InlineData("--sortable", "terms", "a list is not sorted by a secret, a JSON field or long text")]
     [InlineData("--filterable", "terms", "a list is not filtered by a secret, a JSON field or long text")]
@@ -780,6 +783,9 @@ public sealed class EntityAddTests : IDisposable
 
         Assert.Contains("public decimal? Limit { get; set; }", File.ReadAllText(Path.Combine(module, "Acme.Billing.Domain", "Customer.cs")), StringComparison.Ordinal);
         Assert.Contains("HasPrecision(18, 2)", File.ReadAllText(Path.Combine(module, "Acme.Billing.Infrastructure", "CustomerStore.cs")), StringComparison.Ordinal);
+        var rules = File.ReadAllText(Path.Combine(module, "Acme.Billing.Application", "CustomerRules.cs"));
+        // Create and update both refuse more decimals than the column keeps, which would otherwise be rounded without a word.
+        Assert.Equal(2, Regex.Count(rules, @"decimal\.Round\(v\.Value, 2\) == v\.Value"));
         Assert.Contains("RequirePermission(\"Billing.Customers.Create\")", File.ReadAllText(Path.Combine(module, "Acme.Billing.Api", "CustomerEndpoints.cs")), StringComparison.Ordinal);
         Assert.Contains("IModuleModel, CustomerModel>", File.ReadAllText(Api("BillingModule.cs")), StringComparison.Ordinal);
         Assert.Contains("endpoints.MapCustomerOperations();", File.ReadAllText(Api("BillingEndpoints.cs")), StringComparison.Ordinal);
