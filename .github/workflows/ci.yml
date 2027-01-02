@@ -277,9 +277,38 @@ jobs:
       - run: dotnet restore --locked-mode
       - run: dotnet build --no-restore -c Release
       - run: build/check-templates-external.sh
-      # What the command line writes into an application of its own (an --auth own application whose prefix sorts after Microsoft): a mirror with keys and server fields, actions, a job that wires the
-      # jobs module into the host, and a client; built with warnings as errors, dotnet format --verify-no-changes on the whole solution, its tests and the host's manifest check.
-      - run: build/check-generator-output.sh
+
+  # What the command line writes into an application of its own (an --auth own application whose prefix sorts after Microsoft), in two applications side by side, because every `eolent ... add` builds and
+  # tests the module and takes longer as it grows. mirrors: a mirror with keys and server fields, actions, files, a job that wires the jobs module into the host, a client and Kafka. records: owned records,
+  # soft delete, entities without a text field and imports. Each is built with warnings as errors, dotnet format --verify-no-changes on the whole solution, its tests and the host's manifest check.
+  generator-output:
+    name: output of the command line (${{ matrix.part }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [mirrors, records]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - run: dotnet restore --locked-mode
+      - run: dotnet build --no-restore -c Release
+      - run: build/check-generator-output.sh ${{ matrix.part }}
+
+  own-tokens:
+    name: host with its own tokens
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - run: dotnet restore --locked-mode
+      - run: dotnet build --no-restore -c Release
       # The recipe of a host that issues its own tokens (the application guide, docs/plans/own-token-host.md): generated, changed as the guide says, built, its manifest check run, its key checks and its development token tried (not the first tenant at startup, which needs a database).
       - run: build/check-own-tokens.sh
       # The same for an application that `eolent new --auth own` generates: nothing is changed by hand.
@@ -714,6 +743,7 @@ jobs:
           Eolent__Import__MaxRows=20 \
           Eolent__Lines__MaxPerRecord=6 \
           EOLENT_GROUP_TOKENS_PORT=8091 \
+          EOLENT_SAMPLE_GRANTS_CACHE_SECONDS=2 \
           ASPNETCORE_URLS=http://localhost:8080 \
           nohup dotnet run --no-build -c Release --project ${{ env.SAMPLE }} > "$RUNNER_TEMP/sample.log" 2>&1 &
           pid=$!

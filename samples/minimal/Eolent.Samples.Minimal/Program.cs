@@ -84,6 +84,12 @@ builder.Services.AddEolentAuthorization(options =>
     {
         options.CacheDuration = TimeSpan.FromSeconds(5);
     }
+
+    // The conformance run in CI sets a short time: its groups category waits for a change of grants about nine times, each up to this long. Unset, the kernel's default (30 seconds) holds.
+    if (builder.Configuration.GetValue<int?>("EOLENT_SAMPLE_GRANTS_CACHE_SECONDS") is { } grantsCacheSeconds)
+    {
+        options.CacheDuration = TimeSpan.FromSeconds(grantsCacheSeconds);
+    }
 });
 builder.Services.AddEolentPermissionTenantSwitch();
 // The grants of the tenants' principals are the roles of the identity module; the host principal of the fixtures is not registered there, so its grants come from memory.
