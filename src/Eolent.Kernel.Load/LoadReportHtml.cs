@@ -36,6 +36,7 @@ internal static class LoadReportHtml
         ["expired-history"] = "an old change is older than the audit log keeps entries, and was not carried",
         ["missing-file"] = "an old file is not in the folder",
         ["refused-file"] = "an old file was not taken: its type, size, name, content or path",
+        ["value-differs"] = "a value of the record is not the one of the old row",
         ["unused-acceptance"] = "an accepted difference that no longer matches anything",
         ["trimmed"] = "spaces at the ends removed",
         ["blank"] = "a text of spaces became empty",
@@ -75,7 +76,7 @@ internal static class LoadReportHtml
             report.Conflicts.Select(static c => new[] { c.Entity, c.LegacyId, c.Accepted ? "accepted: " + c.Reason : "NOT ACCEPTED" }));
         Table(page, "Loaded, to be looked at", ["Records", "Old row", "Field", "Why"], report.Marked.Select(static m => new[] { m.Entity, m.LegacyId, m.Field, Say(m.Code) }));
         Table(page, "Merged", ["Records", "Old row", "Now part of"], report.Merged.Select(static m => new[] { m.Entity, m.LegacyId, m.Into }));
-        Table(page, "Also noted", ["Records", "Old row", "What"], report.Listed.Select(static l => new[] { l.Entity, l.LegacyId, Say(l.Code) }));
+        Table(page, "Also noted", ["Records", "Old row", "What"], report.Listed.Select(static l => new[] { l.Entity, l.LegacyId, l.Field is null ? Say(l.Code) : l.Field + ": " + Say(l.Code) }));
         Table(page, "Values that were changed on the way", ["Records", "Field", "How", "How many", "Difference"],
             report.ChangedValues.Select(static v => new[] { v.Entity, v.Field, Say(v.Rule), N(v.Count), v.Rule == "rounded" ? v.Difference.ToString(CultureInfo.InvariantCulture) : string.Empty }));
         Table(page, "Records that no load made (not counted above)", ["Records", "How many"], report.Unloaded.Select(static u => new[] { u.Entity, N(u.Count) }));

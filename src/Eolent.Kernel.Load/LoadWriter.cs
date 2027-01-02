@@ -74,6 +74,17 @@ public sealed record LoadRecord(Guid Id, string LegacyId)
     public override string ToString() => Id.ToString();
 }
 
+/// <summary>
+/// A field of a request that holds a list (a JSON array of objects, or its text) whose items are kept in another table. <c>load check</c> compares the number of items and the sum of each of <paramref name="Numbers"/> over
+/// the records, with what <paramref name="Read"/> finds stored.
+/// </summary>
+/// <param name="Field">The field of the request (<c>lines</c>).</param>
+/// <param name="Numbers">The members of an item that are added up (<c>quantity</c>).</param>
+/// <param name="Read">The stored items of the records with these ids, each as the values of <paramref name="Numbers"/>. It reads and writes nothing; it runs for the tenant of the check.</param>
+public sealed record LoadPart(
+    string Field, IReadOnlyList<string> Numbers,
+    Func<IServiceProvider, IReadOnlyList<Guid>, CancellationToken, Task<IReadOnlyDictionary<Guid, IReadOnlyList<IReadOnlyDictionary<string, decimal?>>>>> Read);
+
 /// <summary>How a load writes one entity. Registered with <see cref="LoadWriterServiceCollectionExtensions.AddEolentLoadWriter"/>.</summary>
 public abstract class LoadWriter
 {
@@ -106,6 +117,15 @@ public abstract class LoadWriter
 
     /// <summary>Unique values that the module checks in its code and the application's model does not say. The unique indexes of the model need no rule here.</summary>
     public IReadOnlyList<LoadUniqueRule> Unique { get; init; } = [];
+
+    /// <summary>
+    /// How <c>load check</c> reads back a value of the request that the record does not hold in a property of the same name, by the name of the field: <c>deactivated</c> from a status, a name from the printed copy of a
+    /// party. It is used where no check of the mapping names the entity (spec/load.md section 12.2); a field without a property and without an entry here is reported as not compared.
+    /// </summary>
+    public IReadOnlyDictionary<string, Func<object, object?>> Stored { get; init; } = new Dictionary<string, Func<object, object?>>(StringComparer.Ordinal);
+
+    /// <summary>The values of the request that are kept in other tables, such as the lines of a document, which <c>load check</c> reads back and adds up (spec/load.md section 12.2).</summary>
+    public IReadOnlyList<LoadPart> Parts { get; init; } = [];
 
     /// <summary>For a module that fills a read model from its events: builds it, after the module's entities are loaded (spec/load.md section 6).</summary>
     public Func<IServiceProvider, CancellationToken, Task>? Rebuild { get; init; }

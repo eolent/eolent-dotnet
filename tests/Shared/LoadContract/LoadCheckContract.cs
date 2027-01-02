@@ -310,7 +310,7 @@ public abstract partial class LoadContract
         + """ "checks": [ { "id": "Customers", "kind": "count", "table": "clients", "target": { "entity": "Sales.Customer" } } ] }""";
 
     [Fact]
-    public async Task An_entity_that_no_check_names_is_compared_by_its_rows_and_numbers_and_the_report_says_so()
+    public async Task An_entity_that_no_check_names_is_compared_by_its_rows_numbers_and_values_and_the_report_says_so()
     {
         await using var host = await HostAsync();
         Write("clients", Clients());
@@ -324,7 +324,11 @@ public abstract partial class LoadContract
         var entity = Assert.Single(report.NotCompared);
         Assert.Equal("Sales.Invoice", entity.Entity);
         Assert.Equal(["total"], entity.Summed);
-        Assert.Equal(["Customers 25 25", "rows:Sales.Invoice 30 30", "sum:Sales.Invoice.total 3480 3480"], report.Sums.Select(static s => $"{s.Check} {s.Source} {s.Target}"));
+        Assert.Contains("total", entity.Values);
+        var sums = report.Sums.Select(static s => $"{s.Check} {s.Source} {s.Target}").ToList();
+        Assert.Equal(["Customers 25 25", "rows:Sales.Invoice 30 30", "sum:Sales.Invoice.total 3480 3480"], sums.Where(static s => !s.StartsWith("values:", StringComparison.Ordinal)));
+        Assert.Contains("values:Sales.Invoice.total 30 30", sums);
+        Assert.All(report.Sums, static s => Assert.Equal(s.Source, s.Target));
         var html = await File.ReadAllTextAsync(Path.Combine(folder, "report.html"));
         Assert.Contains("PASSED: what was compared agrees", html, StringComparison.Ordinal);
         Assert.Contains("No check compares Sales.Invoice", html, StringComparison.Ordinal);
@@ -351,6 +355,27 @@ public abstract partial class LoadContract
             new { check = "rows:Sales.Invoice", difference = "-1", reason = "entered after the switch" },
             new { check = "sum:Sales.Invoice.total", difference = "-131.5", reason = "entered after the switch" });
         Assert.Equal("passed", (await CheckAsync(host, Unnamed, accepted)).Verdict);
+    }
+
+    [Fact]
+    public async Task A_value_that_was_changed_in_a_record_of_an_entity_that_no_check_names_fails_the_check()
+    {
+        await using var host = await HostAsync();
+        Write("clients", Clients());
+        Write("bills", Bills());
+        await RunAsync(host, mapping: Unnamed);
+        // The old row says another amount than it did when it was loaded.
+        var bills = Bills();
+        bills[0]["net"] = 999999;
+        Write("bills", bills);
+
+        var report = await CheckAsync(host, Unnamed);
+
+        Assert.Equal("failed", report.Verdict);
+        var sum = Assert.Single(report.Sums, static s => s.Check == "values:Sales.Invoice.total");
+        Assert.Equal(("30", "29"), (sum.Source, sum.Target));
+        var listed = Assert.Single(report.Listed, static l => l.Code == "value-differs");
+        Assert.Equal("total", listed.Field);
     }
 
     [Fact]

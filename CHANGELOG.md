@@ -4,6 +4,7 @@ Every released version of the `Eolent.*` packages, newest first. While the versi
 
 ## Unreleased
 
+- **`load check` compares the values of the entities that no check names.** Until now such an entity, typically one of an add-on, was compared by its rows and the sums of its plain amounts. Now each old row is also compared with its record, value by value (`values:<Module.Entity>.<field>`), and what a module keeps in other tables by number and sums, where the module declares how to read it (`LoadWriter.Stored`, `LoadWriter.Parts`). The report says which fields were not compared. A check that passed before can fail now: look at the records listed with `value-differs`.
 - **Fixed: what a trial on an existing database found (`db import`, `load add`).** A names file given to both commands no longer makes `load add` write an entry and its checks twice where a table lies under several entities. `db import` now says a `sortBy` on a column that may be empty as a problem of the report, as `--generate` refuses it. A reference to a record over several tables has the record's name: it is a column of the list and can be filtered by.
 - **Fixed: two clears of one setting at once.** The second `DELETE` of a setting could answer `412 Eolent.PreconditionFailed`, although the operation has no precondition; it now answers `204`.
 - **`load check` refuses a check in code that compares an unknown entity** (hub `spec/load.md` section 12.2): a name in `compares` that no installed module declares was ignored without a word.
