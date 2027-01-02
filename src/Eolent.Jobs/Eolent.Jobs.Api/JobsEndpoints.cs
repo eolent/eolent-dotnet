@@ -35,7 +35,11 @@ public sealed record JobRunResponse(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? FinishedAt,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? NextAttemptAt,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Error,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Traceparent);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Traceparent,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Key = null);
+
+/// <summary>How many failed entries a call put back in their queue.</summary>
+public sealed record JobRetryFailedResponse(int Count);
 
 /// <summary>A list of runs (spec/api-conventions.md section 5).</summary>
 public sealed record JobRunListResponse(IReadOnlyList<JobRunResponse> Items, string? NextCursor, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? TotalCount = null);
@@ -52,7 +56,9 @@ public sealed record JobResponse(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] JobScheduleResponse? Schedule,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? NextOccurrenceAt,
     bool Paused,
-    bool CanBeStarted);
+    bool CanBeStarted,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Queue = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool CanRetry = false);
 
 /// <summary>The jobs (all of them on one page).</summary>
 public sealed record JobListResponse(IReadOnlyList<JobResponse> Items, string? NextCursor);
@@ -128,7 +134,7 @@ public static class JobsEndpoints
 
         var run = endpoints.MapPost(jobs + "/{jobName}/actions/run", (string jobName, HttpContext context, JobService service) => RunAsync(jobName, context, service, host))
             .RequirePermission(read)
-            .EolentOperation(Module, prefix + "JobsRun", tenancy, jobEntity, $"Start a run of a job of {whose} now; needs the job's own run permission and an Idempotency-Key. 409 Jobs.Runs.AlreadyRunning when a run of the job is in progress.");
+            .EolentOperation(Module, prefix + "JobsRun", tenancy, jobEntity, $"Start a run of a job of {whose} now; needs the job's own run permission and an Idempotency-Key. 409 Jobs.Runs.AlreadyRunning when a run of the job is in progress, Jobs.Runs.QueuedJob for a queued job.");
         if (!host)
         {
             // The platform's idempotency store is tenant-scoped; a host run keeps its key with the run instead (JobService.StartManualAsync).
@@ -155,6 +161,35 @@ public static class JobsEndpoints
             .RequirePermission(read)
             .EolentOperation(Module, prefix + "JobRunsGet", tenancy, runEntity, $"One run of a job of {whose}.")
             .Produces<JobRunResponse>(StatusCodes.Status200OK);
+
+        // Queued jobs are always of a tenant (spec/jobs.md section 9), so the host has nothing to run again.
+        if (host)
+        {
+            return;
+        }
+
+        endpoints.MapPost(jobs + "/{jobName}/actions/retry-failed", (string jobName, HttpContext context, JobService service) => RetryFailedAsync(jobName, context, service))
+            .RequirePermission(read)
+            .EolentOperation(Module, prefix + "JobsRetryFailed", tenancy, jobEntity, "Run every failed entry of a queued job again; needs the job's own run permission. 404 for a job that is not queued.")
+            .Produces<JobRetryFailedResponse>(StatusCodes.Status202Accepted);
+        endpoints.MapPost(runs + "/{jobRunId}/actions/retry", (string jobRunId, HttpContext context, JobService service) => RetryAsync(jobRunId, context, service))
+            .RequirePermission(read)
+            .EolentOperation(Module, prefix + "JobRunsRetry", tenancy, runEntity, "Run a failed entry of a queued job again; needs the job's own run permission. 409 Jobs.Runs.NotFailed for anything else.")
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .Produces<JobRunResponse>(StatusCodes.Status202Accepted);
+    }
+
+    private static async Task<IResult> RetryFailedAsync(string jobName, HttpContext context, JobService service)
+    {
+        var count = await service.RetryFailedAsync(jobName, context.RequestAborted).ConfigureAwait(false);
+        return Results.Json(new JobRetryFailedResponse(count), statusCode: StatusCodes.Status202Accepted);
+    }
+
+    private static async Task<IResult> RetryAsync(string jobRunId, HttpContext context, JobService service)
+    {
+        var id = Guid.TryParse(jobRunId, out var parsed) ? parsed : throw EolentException.NotFound();
+        var run = await service.RetryAsync(id, context.RequestAborted).ConfigureAwait(false);
+        return Results.Json(Show(run), statusCode: StatusCodes.Status202Accepted);
     }
 
     private static async Task<IResult> ListJobsAsync(HttpContext context, JobService service, bool host)
@@ -285,7 +320,8 @@ public static class JobsEndpoints
         run.FinishedAt,
         run.NextAttemptAt,
         run.Error,
-        run.Traceparent);
+        run.Traceparent,
+        run.Key);
 
     private static JobResponse Show(JobView view) => new(
         view.Job.Name,
@@ -295,7 +331,9 @@ public static class JobsEndpoints
         view.Job.Manifest.Schedule is { } schedule ? new JobScheduleResponse(schedule.Cron, schedule.TimeZone, schedule.Calendar) : null,
         view.NextOccurrenceAt,
         view.Paused,
-        view.Job.Manifest.RunPermission is not null);
+        view.CanBeStarted,
+        view.Job.IsQueue,
+        view.CanRetry);
 
     private static HolidayResponse Show(Holiday holiday) => new(
         holiday.Id,
@@ -308,6 +346,7 @@ public static class JobsEndpoints
     {
         JobTrigger.Schedule => "schedule",
         JobTrigger.Manual => "manual",
+        JobTrigger.Queue => "queue",
         _ => "code",
     };
 

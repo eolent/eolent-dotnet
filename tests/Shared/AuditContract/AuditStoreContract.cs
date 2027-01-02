@@ -179,6 +179,42 @@ public abstract class AuditStoreContract
     }
 
     [Fact]
+    public async Task The_history_of_a_record_has_its_changes_and_those_of_its_lines_in_its_tenant_newest_first_page_by_page()
+    {
+        var database = Guid.NewGuid().ToString();
+        var created = Entry(at: Start);
+        var line = Entry(at: Start.AddMinutes(1), resourceId: "line-1");
+        line.ResourceType = "Shop.CustomerNote";
+        line.ParentType = "Shop.Customer";
+        line.ParentId = "r1";
+        var updated = Entry(at: Start.AddMinutes(1), kind: "update");
+        var other = Entry(at: Start.AddMinutes(2), resourceId: "r2");
+        var read = Entry(at: Start.AddMinutes(3), kind: "read");
+        var denied = Entry(at: Start.AddMinutes(3), kind: "update");
+        denied.Outcome = "denied";
+        foreach (var entry in new[] { created, line, updated, other, read, denied })
+        {
+            await AppendAsync(database, TenantA, entry);
+        }
+
+        await AppendAsync(database, TenantB, Entry(at: Start.AddMinutes(4)));
+
+        using var scope = AmbientTenantContext.Use(TenantA);
+        await using var db = Context(database);
+        var reader = new EfRecordHistoryReader(db);
+        var first = await reader.ReadAsync("Shop.Customer", "r1", 2, null, CancellationToken.None);
+        var rest = await reader.ReadAsync("Shop.Customer", "r1", 2, new Eolent.Kernel.Audit.HistoryPosition(first.Items[^1].OccurredAt, first.Items[^1].Id), CancellationToken.None);
+
+        Assert.True(first.HasMore);
+        Assert.False(rest.HasMore);
+        var seen = first.Items.Concat(rest.Items).Select(static e => e.Id).ToList();
+        Assert.Equal(3, seen.Distinct().Count());
+        Assert.Equal(created.Id, seen[^1]);
+        Assert.Contains(line.Id, seen);
+        Assert.Contains(updated.Id, seen);
+    }
+
+    [Fact]
     public async Task Filters_run_in_the_database_and_never_cross_tenants()
     {
         var database = Guid.NewGuid().ToString();

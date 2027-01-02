@@ -2,5 +2,6 @@
   "Notes.Notes.Title": "Notes",
   "Notes.Stamps.Title": "Tampons",
   "Notes.Notes.CodeTaken.Title": "Le code de la note est déjà utilisé",
-  "Notes.Notes.CodeTaken.Detail": "Une note avec le code {code} existe déjà dans ce locataire (elle peut être supprimée)."
+  "Notes.Notes.CodeTaken.Detail": "Une note avec le code {code} existe déjà dans ce locataire (elle peut être supprimée).",
+  "Notes.Notes.Locked.Title": "Une note portant l’étiquette locked ne peut être ni modifiée ni supprimée"
 }

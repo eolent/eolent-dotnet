@@ -18,7 +18,9 @@ namespace Eolent.Jobs.Application;
 /// <param name="Job">The job.</param>
 /// <param name="NextOccurrenceAt">The next occurrence on a working day of its calendar, or null when it has no schedule, is paused, or none falls within a year.</param>
 /// <param name="Paused">Whether its schedule is paused here.</param>
-public sealed record JobView(JobDefinition Job, DateTimeOffset? NextOccurrenceAt, bool Paused);
+/// <param name="CanBeStarted">Whether the caller may start it by hand: it is not queued, declares a run permission and the caller holds it (spec/jobs.md section 9).</param>
+/// <param name="CanRetry">Whether the caller may run a failed entry of this queued job again (spec/jobs.md section 9).</param>
+public sealed record JobView(JobDefinition Job, DateTimeOffset? NextOccurrenceAt, bool Paused, bool CanBeStarted = false, bool CanRetry = false);
 
 /// <summary>
 /// The use cases of jobs (spec/jobs.md section 5): list the jobs a caller's operations show, start a run, pause and resume a schedule. The tenant operations show <c>perTenant</c> jobs, and
@@ -28,6 +30,15 @@ public sealed class JobService : IJobStarter
 {
     /// <summary>The error of a start while a run is in progress.</summary>
     public const string AlreadyRunning = "Jobs.Runs.AlreadyRunning";
+
+    /// <summary>The error of a start of a queued job.</summary>
+    public const string QueuedJob = "Jobs.Runs.QueuedJob";
+
+    /// <summary>The error of running again what is not a failed entry.</summary>
+    public const string NotFailed = "Jobs.Runs.NotFailed";
+
+    // How many failed entries one transaction moves back into the queue.
+    private const int RetryBatch = 500;
 
     private readonly JobCatalog _catalog;
     private readonly IJobRunReader _reader;
@@ -89,7 +100,7 @@ public sealed class JobService : IJobStarter
         foreach (var job in _catalog.Jobs.Where(j => Shows(j, host)).OrderBy(static j => j.Name, StringComparer.Ordinal))
         {
             var paused = states.TryGetValue(job.Name, out var state) && state.Paused;
-            views.Add(new JobView(job, paused ? null : NextOccurrence(job, now), paused));
+            views.Add(await ViewAsync(job, paused, now, cancellationToken).ConfigureAwait(false));
         }
 
         return views;
@@ -119,6 +130,11 @@ public sealed class JobService : IJobStarter
             throw EolentException.Forbidden();
         }
 
+        if (job.IsQueue)
+        {
+            throw EolentException.Of(QueuedJob, 409, ("job", job.Name));
+        }
+
         var actor = CallerEvents.ContextOf(caller, null);
         return await StartAsync(job, KeyOf(host), JobTrigger.Manual, new JobStartedBy(actor.ActorType, caller.Id), host ? idempotencyKey : null, cancellationToken).ConfigureAwait(false);
     }
@@ -128,6 +144,11 @@ public sealed class JobService : IJobStarter
     {
         ArgumentNullException.ThrowIfNull(job);
         var definition = _catalog.Find(job) ?? throw new ArgumentException($"No installed module declares the job \"{job}\".", nameof(job));
+        if (definition.IsQueue)
+        {
+            throw EolentException.Of(QueuedJob, 409, ("job", definition.Name));
+        }
+
         var key = definition.Tenancy == JobTenancy.Host ? JobTenantKey.Host : _tenant.RequireTenantId();
         var run = await StartAsync(definition, key, JobTrigger.Code, null, null, cancellationToken).ConfigureAwait(false);
         return run.Id;
@@ -142,7 +163,88 @@ public sealed class JobService : IJobStarter
         await _writer.SetPausedAsync(job.Name, KeyOf(host), paused, now, cancellationToken).ConfigureAwait(false);
         _audit.RecordAction("jobs", host ? "HostJobSchedule" : "JobSchedule", job.Name, paused ? "pause" : "resume");
         await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);
-        return new JobView(job, paused ? null : NextOccurrence(job, now), paused);
+        return await ViewAsync(job, paused, now, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Runs one failed entry of a queued job again (spec/jobs.md section 9): the same id and key, with a new set of attempts. It needs the job's own <c>runPermission</c>; anything that is not a
+    /// failed entry is <c>409 Jobs.Runs.NotFailed</c>. Audited as an action of the caller.
+    /// </summary>
+    public async Task<JobRun> RetryAsync(Guid id, CancellationToken cancellationToken)
+    {
+        var run = await GetRunAsync(id, host: false, cancellationToken).ConfigureAwait(false);
+        var job = _catalog.Find(run.Job);
+        if (job?.Manifest.RunPermission is { } permission)
+        {
+            await RequireAsync(permission, cancellationToken).ConfigureAwait(false);
+        }
+
+        var now = _time.GetUtcNow();
+        if (job is not { IsQueue: true } || !await _writer.RequeueAsync(run.TenantKey, run.Id, now, cancellationToken).ConfigureAwait(false))
+        {
+            throw EolentException.Of(NotFailed, 409);
+        }
+
+        _audit.RecordAction("jobs", "JobSchedule", job.Name, "retry");
+        try
+        {
+            await _unit.CommitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (ConcurrencyConflictException)
+        {
+            // Another request ran it again first.
+            throw EolentException.Of(NotFailed, 409);
+        }
+
+        Notify();
+        return run with { Status = JobRunStatus.Queued, Attempt = 0, NextAttemptAt = now, StartedAt = null, FinishedAt = null, Error = null, Traceparent = null };
+    }
+
+    /// <summary>
+    /// Runs again every entry of a queued job that had failed when the call began, in transactions of bounded size, and returns how many this call queued. A job that is not queued is
+    /// <c>404</c>. Audited once as an action of the caller.
+    /// </summary>
+    public async Task<int> RetryFailedAsync(string name, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        var job = Find(name, host: false);
+        if (!job.IsQueue)
+        {
+            throw EolentException.NotFound();
+        }
+
+        await RequireAsync(job.Manifest.RunPermission!, cancellationToken).ConfigureAwait(false);
+        var key = KeyOf(host: false);
+        var began = _time.GetUtcNow();
+        var batches = (IConflictRetry)_services.GetService(typeof(IConflictRetry))!;
+        var count = 0;
+        var first = true;
+        int moved;
+        do
+        {
+            // Each batch is a transaction of its own scope; one that loses a race with another request is read again.
+            var audit = first;
+            moved = await batches.RunAsync(
+                async (services, token) =>
+                {
+                    var writer = (IJobRunWriter)services.GetService(typeof(IJobRunWriter))!;
+                    var rows = await writer.RequeueFailedAsync(job.Name, key, began, _time.GetUtcNow(), RetryBatch, token).ConfigureAwait(false);
+                    if (audit)
+                    {
+                        ((IAuditTrail)services.GetService(typeof(IAuditTrail))!).RecordAction("jobs", "JobSchedule", job.Name, "retry-failed");
+                    }
+
+                    await ((IUnitOfWork)services.GetService(typeof(IUnitOfWork))!).CommitAsync(token).ConfigureAwait(false);
+                    return rows;
+                },
+                cancellationToken).ConfigureAwait(false);
+            first = false;
+            count += moved;
+            Notify();
+        }
+        while (moved == RetryBatch);
+
+        return count;
     }
 
     /// <summary>One run under the current tenant (or of a host job); <c>404</c> otherwise, also for a run of another tenant.</summary>
@@ -184,8 +286,27 @@ public sealed class JobService : IJobStarter
             throw EolentException.Of(AlreadyRunning, 409, ("job", job.Name));
         }
 
-        (_services.GetService(typeof(JobSignal)) as JobSignal)?.Notify();
+        Notify();
         return run;
+    }
+
+    private void Notify() => (_services.GetService(typeof(JobSignal)) as JobSignal)?.Notify();
+
+    // What the caller may do with the job by hand (spec/jobs.md section 9), so a client offers it only to who may: start it, or for a queued job run a failed entry again. Both need the job's run permission.
+    private async Task<JobView> ViewAsync(JobDefinition job, bool paused, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        var holds = job.Manifest.RunPermission is { } permission && _callers.Current is { } caller
+            && await _permissions.HasAsync(caller, permission, cancellationToken).ConfigureAwait(false);
+        return new JobView(job, paused ? null : NextOccurrence(job, now), paused, holds && !job.IsQueue, holds && job.IsQueue);
+    }
+
+    private async Task RequireAsync(string permission, CancellationToken cancellationToken)
+    {
+        var caller = _callers.Current ?? throw EolentException.Unauthenticated();
+        if (!await _permissions.HasAsync(caller, permission, cancellationToken).ConfigureAwait(false))
+        {
+            throw EolentException.Forbidden();
+        }
     }
 
     private JobDefinition Find(string name, bool host) =>

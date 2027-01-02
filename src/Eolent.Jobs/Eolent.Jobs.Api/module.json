@@ -237,7 +237,7 @@
       "operationId": "jobsHostJobsRun",
       "method": "POST",
       "path": "/api/v1/host-jobs/{jobName}/actions/run",
-      "description": "Start a run of a job of the host now; needs the job's own run permission and an Idempotency-Key. 409 Jobs.Runs.AlreadyRunning when a run of the job is in progress.",
+      "description": "Start a run of a job of the host now; needs the job's own run permission and an Idempotency-Key. 409 Jobs.Runs.AlreadyRunning when a run of the job is in progress, Jobs.Runs.QueuedJob for a queued job.",
       "permission": "Jobs.HostRuns.Read",
       "tenancy": "none",
       "entity": "HostJobSchedule"
@@ -256,6 +256,15 @@
       "method": "GET",
       "path": "/api/v1/job-runs/{jobRunId}",
       "description": "One run of a job of the current tenant.",
+      "permission": "Jobs.Runs.Read",
+      "tenancy": "tenantScoped",
+      "entity": "JobRun"
+    },
+    {
+      "operationId": "jobsJobRunsRetry",
+      "method": "POST",
+      "path": "/api/v1/job-runs/{jobRunId}/actions/retry",
+      "description": "Run a failed entry of a queued job again; needs the job's own run permission. 409 Jobs.Runs.NotFailed for anything else.",
       "permission": "Jobs.Runs.Read",
       "tenancy": "tenantScoped",
       "entity": "JobRun"
@@ -287,10 +296,19 @@
       "entity": "JobSchedule"
     },
     {
+      "operationId": "jobsJobsRetryFailed",
+      "method": "POST",
+      "path": "/api/v1/jobs/{jobName}/actions/retry-failed",
+      "description": "Run every failed entry of a queued job again; needs the job's own run permission. 404 for a job that is not queued.",
+      "permission": "Jobs.Runs.Read",
+      "tenancy": "tenantScoped",
+      "entity": "JobSchedule"
+    },
+    {
       "operationId": "jobsJobsRun",
       "method": "POST",
       "path": "/api/v1/jobs/{jobName}/actions/run",
-      "description": "Start a run of a job of the current tenant now; needs the job's own run permission and an Idempotency-Key. 409 Jobs.Runs.AlreadyRunning when a run of the job is in progress.",
+      "description": "Start a run of a job of the current tenant now; needs the job's own run permission and an Idempotency-Key. 409 Jobs.Runs.AlreadyRunning when a run of the job is in progress, Jobs.Runs.QueuedJob for a queued job.",
       "permission": "Jobs.Runs.Read",
       "tenancy": "tenantScoped",
       "entity": "JobSchedule"
@@ -304,6 +322,19 @@
       "arguments": [
         "job"
       ]
+    },
+    {
+      "code": "Jobs.Runs.QueuedJob",
+      "status": 409,
+      "description": "A queued job works through its entries and cannot be started by hand.",
+      "arguments": [
+        "job"
+      ]
+    },
+    {
+      "code": "Jobs.Runs.NotFailed",
+      "status": 409,
+      "description": "Only a failed entry of a queued job can be run again."
     }
   ],
   "localization": {

@@ -1,4 +1,8 @@
 {
   "Jobs.Runs.AlreadyRunning.Title": "L’attività è già in esecuzione",
-  "Jobs.Runs.AlreadyRunning.Detail": "L’attività {job} ha un’esecuzione in corso. La avvii di nuovo quando tale esecuzione sarà terminata."
+  "Jobs.Runs.AlreadyRunning.Detail": "L’attività {job} ha un’esecuzione in corso. La avvii di nuovo quando tale esecuzione sarà terminata.",
+  "Jobs.Runs.QueuedJob.Title": "L’attività lavora da una coda",
+  "Jobs.Runs.QueuedJob.Detail": "L’attività {job} elabora la sua coda e non può essere avviata manualmente.",
+  "Jobs.Runs.NotFailed.Title": "La voce non è fallita",
+  "Jobs.Runs.NotFailed.Detail": "Si può eseguire di nuovo solo una voce fallita."
 }

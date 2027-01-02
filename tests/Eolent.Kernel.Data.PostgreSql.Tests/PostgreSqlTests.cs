@@ -127,6 +127,17 @@ public sealed class PostgreSqlSoftDeleteTests(PostgreSqlFixture fixture) : SoftD
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
 }
 
+/// <summary>The lines of a record on a real PostgreSql: the filter through the record translates, the order of the deletes holds.</summary>
+[Collection("postgresql")]
+[Trait("Category", "Database")]
+public sealed class PostgreSqlRecordLinesTests(PostgreSqlFixture fixture) : RecordLinesContract
+{
+    // The contract opens the same database several times; it is created once, empty, for the model of the contract.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _databases = new();
+
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(_databases.GetOrAdd(database, fixture.EmptyConnectionString));
+}
+
 /// <summary>A deleted row keeps its unique key, on a real PostgreSQL.</summary>
 [Collection("postgresql")]
 [Trait("Category", "Database")]
@@ -402,6 +413,14 @@ public sealed class PostgreSqlJobsTests(PostgreSqlFixture fixture) : Eolent.Jobs
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
 }
 
+/// <summary>The Kafka module on a real PostgreSql: stored messages, the claim of source and id, the two jobs.</summary>
+[Collection("postgresql")]
+[Trait("Category", "Database")]
+public sealed class PostgreSqlKafkaTests(PostgreSqlFixture fixture) : Eolent.Kafka.DataContract.KafkaDataContract
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
+}
+
 /// <summary>The settings store on a real PostgreSql: levels, tenants, protected secrets and their re-encryption.</summary>
 [Collection("postgresql")]
 [Trait("Category", "Database")]
@@ -424,6 +443,17 @@ public sealed class PostgreSqlWebhooksTests(PostgreSqlFixture fixture) : Eolent.
 public sealed class PostgreSqlMailTests(PostgreSqlFixture fixture) : Eolent.Mail.DataContract.MailDataContract
 {
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(fixture.ConnectionString(database));
+}
+
+/// <summary>Public pictures over HTTP on a real PostgreSql.</summary>
+[Collection("postgresql")]
+[Trait("Category", "Database")]
+public sealed class PostgreSqlPublicImagesTests(PostgreSqlFixture fixture) : Eolent.Files.DataContract.PublicImagesContract
+{
+    // The contract opens its database once for every host.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _databases = new();
+
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentPostgreSql(_databases.GetOrAdd(database, fixture.EmptyConnectionString));
 }
 
 /// <summary>The files of records on a real PostgreSQL: added and removed in the unit of work, opened only with an audit entry, cleaned up seven days later.</summary>
@@ -671,6 +701,15 @@ public sealed class PostgreSqlBatchTests(PostgreSqlFixture fixture) : BatchContr
 public sealed class PostgreSqlOutsideCallTests(PostgreSqlFixture fixture) : Eolent.Bookings.DataContract.OutsideCallContract
 {
     protected override string EmptyDatabase() => fixture.EmptyConnectionString(Guid.NewGuid().ToString("N"));
+
+    protected override void UseProvider(DbContextOptionsBuilder builder, string connectionString) => builder.UseEolentPostgreSql(connectionString);
+}
+
+[Collection("postgresql")]
+[Trait("Category", "Database")]
+public sealed class PostgreSqlTranslationsTests(PostgreSqlFixture fixture) : TranslationsContract
+{
+    protected override string NewDatabase() => fixture.EmptyConnectionString(System.Guid.NewGuid().ToString("N"));
 
     protected override void UseProvider(DbContextOptionsBuilder builder, string connectionString) => builder.UseEolentPostgreSql(connectionString);
 }

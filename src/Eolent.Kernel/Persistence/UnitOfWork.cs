@@ -32,6 +32,9 @@ public interface IUnitOfWork
         return work(cancellationToken);
     }
 
+    /// <summary>Whether this unit of work is running a batch (<see cref="ExecuteBatchAsync{T}"/>).</summary>
+    bool InBatch => false;
+
     /// <summary>
     /// Runs a whole use case in one transaction of the database's default strength (read committed): for a use case that locks the rows it compares and must then see what others have committed, or that
     /// saves in steps (the first gives the key the second needs), all or nothing. A transient failure (a deadlock) repeats <paramref name="work"/> from the start with a clean change tracker, as in
@@ -100,6 +103,13 @@ public sealed class UniqueViolationException : Exception
     {
     }
 
+    /// <summary>
+    /// The type, the message, the index and the stack, without the inner exception: loggers write an exception with this, and the database's message holds the values that were sent (SQL Server: the taken
+    /// value). The inner exception is still there for code that asks for it.
+    /// </summary>
+    public override string ToString()
+        => $"{GetType().FullName}: {Message} (index {ConstraintName ?? "unknown"}){Environment.NewLine}{StackTrace}";
+
     /// <summary>The unique index or constraint that rejected the save; null when the database did not say.</summary>
     public string? ConstraintName { get; init; }
 
@@ -158,6 +168,11 @@ public abstract class UnitOfWorkBase : IUnitOfWork
     /// </summary>
     protected virtual IReadOnlyList<EventEnvelope> ChangeEvents() => [];
 
+    /// <summary>
+    /// Those of the events of <see cref="ChangeEvents"/> that hold a value the save computes (the audit entry of a numbered record): built after the numbers are taken. Asked for after <see cref="ChangeEvents"/>.
+    /// </summary>
+    protected virtual IReadOnlyList<DeferredEvent> DeferredChangeEvents() => [];
+
     /// <summary>Called when a commit failed at any point, after its events were dropped; a store clears state that it set up for the save.</summary>
     protected virtual void AfterCommitFailed()
     {
@@ -185,6 +200,9 @@ public abstract class UnitOfWorkBase : IUnitOfWork
         _failed = false;
         _outbox.Clear();
     }
+
+    /// <inheritdoc />
+    public virtual bool InBatch => false;
 
     /// <inheritdoc />
     public virtual Task<T> ExecuteSerializableAsync<T>(Func<CancellationToken, Task<T>> work, CancellationToken cancellationToken)
@@ -242,7 +260,7 @@ public abstract class UnitOfWorkBase : IUnitOfWork
                     messages.Add(OutboxMessage.For(envelope, Now));
                 }
 
-                deferred = [.. _outbox.Deferred];
+                deferred = [.. _outbox.Deferred, .. DeferredChangeEvents()];
             }
             else if (LoadScope.Current!.Audited)
             {
@@ -251,6 +269,8 @@ public abstract class UnitOfWorkBase : IUnitOfWork
                 {
                     messages.Add(OutboxMessage.For(envelope, Now));
                 }
+
+                deferred = [.. DeferredChangeEvents()];
             }
 
             await SaveAsync(messages, deferred, cancellationToken).ConfigureAwait(false);

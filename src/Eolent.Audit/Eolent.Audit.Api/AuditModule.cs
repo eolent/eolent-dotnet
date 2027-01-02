@@ -23,6 +23,7 @@ public sealed class AuditModule : EolentModule
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IModuleModel, AuditModel>());
         services.TryAddScoped<IAuditStore, EfAuditStore>();
         services.TryAddScoped<IAuditLogReader, EfAuditLogReader>();
+        services.TryAddScoped<Eolent.Kernel.Audit.IRecordHistoryReader, EfRecordHistoryReader>();
         services.TryAddEnumerable(ServiceDescriptor.Scoped<IEventSubscriber, AuditConsumer>());
     }
 }

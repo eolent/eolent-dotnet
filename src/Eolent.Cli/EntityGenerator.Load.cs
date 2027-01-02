@@ -4,10 +4,11 @@ using System.Text;
 
 namespace Eolent.Cli;
 
-// The loading operation of a generated entity (spec/load.md section 5): its legacyId, the request of a load, the business rules and the two methods of the service. A mirror has none: a sync writes it.
+// The loading operation of a generated entity (spec/load.md section 5): its legacyId, the request of a load, the business rules and the two methods of the service. A mirror has none: a sync writes it. A numbered entity has none (hub ADR 0056):
+// its series would number a loaded record anew, and a load keeps old numbers.
 internal static partial class EntityGenerator
 {
-    private static bool Loads(EntityDefinition entity) => !entity.Mirror;
+    private static bool Loads(EntityDefinition entity) => !entity.Mirror && entity.NumberField is null;
 
     private const string LegacyIdProperty = "\n    /// <summary>The identifier of the record in the system it was loaded from (ADR 0009, rule 5), or null for a record made here. It is internal to the module: no response holds it.</summary>\n    [AuditIgnore]\n    public string? LegacyId { get; set; }\n";
 
@@ -24,7 +25,7 @@ internal static partial class EntityGenerator
         return $$"""
             using System;
             using System.Collections.Generic;
-            using Eolent.Kernel.Errors;
+            {{(entity.Fields.Any(static f => f.IsJson) ? "using Eolent.Kernel.Domain;\n" : string.Empty)}}using Eolent.Kernel.Errors;
             using @Ns@.Domain;
 
             namespace @Ns@.Application;
@@ -137,7 +138,7 @@ internal static partial class EntityGenerator
                 }
 
                 /// <summary>
-                /// The loading operation of a @Entity@ (spec/load.md section 5): the create of a record of an old system, by the same path as <see cref="CreateAsync"/>. A broken rule of <see cref="@Entity@BusinessRules"/>
+                /// The loading operation of a @Entity@ (spec/load.md section 5): the create of a record of an old system, by the same path as <see cref="CreateAsync(Create@Entity@, CancellationToken)"/>. A broken rule of <see cref="@Entity@BusinessRules"/>
                 /// is given to <paramref name="mark"/> and the record is written as it is. Only a load calls it.
                 /// </summary>
                 public Task<@Entity@> LoadAsync(Load@Entity@ request, string legacyId, Action<string, string?> mark, CancellationToken cancellationToken)
@@ -185,7 +186,7 @@ internal static partial class EntityGenerator
                     }
 
                     Judge(entity, loaded?.Mark);
-                    _store.Add(entity);
+            {{(entity.NumberField is null ? string.Empty : "        await _sequences.EnsureAsync(@Entity@.NumberSeries, 1, cancellationToken).ConfigureAwait(false);\n")}}        _store.Add(entity);
                     await {{commit}}(cancellationToken).ConfigureAwait(false);
                     return entity;
                 }

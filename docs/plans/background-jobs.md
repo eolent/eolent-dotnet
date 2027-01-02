@@ -107,6 +107,8 @@ app.MapEolentJobs();
 6. **Sample, template and conformance.** The minimal sample's conformance jobs and fixtures, the `eolent-saas` template wiring, and `HUB_REF` moved to the hub's I1 tests.
 7. **`eolent job add <module> <name>`** and the MCP tool `eolent_job_add`, with the tool added to the hub's `spec/tooling/tools.v1.json` in a hub pull request first.
 
+Queued jobs (spec/jobs.md section 9, hub ADR 0048) came after this plan: entries are rows of the run table, so the claim, the attempts, the takeover and the operations on runs are the ones of this plan.
+
 ## Not in this plan
 
 - Single mode and bound tenants beyond the fixed tenant (ADR 0017): the scheduler is written against `IActiveTenantList` and `IBoundTenantProvider`, so the tenancy-mode work plugs in there.

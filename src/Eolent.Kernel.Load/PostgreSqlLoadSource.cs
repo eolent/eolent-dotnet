@@ -185,7 +185,7 @@ public sealed class PostgreSqlLoadSource : ILoadSource
                 sql.Append(" LEFT JOIN ").Append(Table(join.Table)).Append(CultureInfo.InvariantCulture, $" AS j{i} ON ").Append(Column(i, join.Column)).Append(" = ").Append(Column(null, join.Of));
             }
 
-            return sql.Append(" ORDER BY ").AppendJoin(", ", read.Columns.Take(read.KeyLength).Select(c => Column(c.Join, c.Name))).ToString();
+            return read.KeyLength == 0 ? sql.ToString() : sql.Append(" ORDER BY ").AppendJoin(", ", read.Columns.Take(read.KeyLength).Select(c => Column(c.Join, c.Name))).ToString();
         }
 
         private static string Quote(string name) => "\"" + name.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"";

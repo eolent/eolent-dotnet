@@ -36,6 +36,16 @@
       "parent": "Notes.Notes"
     },
     {
+      "name": "Notes.Notes.DeleteMany",
+      "displayName": "Delete several notes at once",
+      "parent": "Notes.Notes"
+    },
+    {
+      "name": "Notes.Notes.ChangeMany",
+      "displayName": "Change several notes at once",
+      "parent": "Notes.Notes"
+    },
+    {
       "name": "Notes.Notes.Restore",
       "displayName": "Restore deleted notes",
       "parent": "Notes.Notes"
@@ -43,6 +53,11 @@
     {
       "name": "Notes.Notes.Purge",
       "displayName": "Remove deleted notes for good",
+      "parent": "Notes.Notes"
+    },
+    {
+      "name": "Notes.Notes.PublishImages",
+      "displayName": "Publish pictures of notes",
       "parent": "Notes.Notes"
     },
     {
@@ -63,6 +78,21 @@
       "name": "Notes.Stamps.Delete",
       "displayName": "Delete stamps",
       "parent": "Notes.Stamps"
+    },
+    {
+      "name": "Notes.Stamps.Update",
+      "displayName": "Change stamps",
+      "parent": "Notes.Stamps"
+    },
+    {
+      "name": "Notes.Stamps.DeleteMany",
+      "displayName": "Delete several stamps at once",
+      "parent": "Notes.Stamps"
+    },
+    {
+      "name": "Notes.Stamps.ChangeMany",
+      "displayName": "Change several stamps at once",
+      "parent": "Notes.Stamps"
     }
   ],
   "entities": [
@@ -70,12 +100,15 @@
       "name": "Note",
       "tenancy": "tenantScoped",
       "auditing": true,
-      "softDelete": true
+      "softDelete": true,
+      "bulk": true,
+      "publicImages": true
     },
     {
       "name": "Stamp",
       "tenancy": "tenantScoped",
-      "auditing": true
+      "auditing": true,
+      "bulk": true
     }
   ],
   "errors": [
@@ -86,6 +119,11 @@
       "arguments": [
         "code"
       ]
+    },
+    {
+      "code": "Notes.Notes.Locked",
+      "status": 409,
+      "description": "A note labelled locked can be neither changed nor deleted."
     }
   ],
   "localization": {
@@ -111,6 +149,33 @@
       "path": "/api/v1/notes",
       "description": "Create a note.",
       "permission": "Notes.Notes.Create",
+      "tenancy": "tenantScoped",
+      "entity": "Note"
+    },
+    {
+      "operationId": "notesNotesChangeMany",
+      "method": "POST",
+      "path": "/api/v1/notes/actions/change-many",
+      "description": "Give several records the same values, all of them or none. A wrong record is reported in errors, with 200.",
+      "permission": "Notes.Notes.ChangeMany",
+      "tenancy": "tenantScoped",
+      "entity": "Note"
+    },
+    {
+      "operationId": "notesNotesDeleteMany",
+      "method": "POST",
+      "path": "/api/v1/notes/actions/delete-many",
+      "description": "Delete several records, all of them or none. A wrong record is reported in errors, with 200.",
+      "permission": "Notes.Notes.DeleteMany",
+      "tenancy": "tenantScoped",
+      "entity": "Note"
+    },
+    {
+      "operationId": "notesNotesRestoreMany",
+      "method": "POST",
+      "path": "/api/v1/notes/actions/restore-many",
+      "description": "Restore several deleted records, all of them or none. A wrong record is reported in errors, with 200.",
+      "permission": "Notes.Notes.DeleteMany",
       "tenancy": "tenantScoped",
       "entity": "Note"
     },
@@ -196,11 +261,47 @@
       "entity": "Note"
     },
     {
+      "operationId": "notesNoteFilesUnpublish",
+      "method": "DELETE",
+      "path": "/api/v1/notes/{noteId}/files/{fileId}/public-image",
+      "description": "Take a published picture back.",
+      "permission": "Notes.Notes.PublishImages",
+      "tenancy": "tenantScoped",
+      "entity": "Note"
+    },
+    {
+      "operationId": "notesNoteFilesPublish",
+      "method": "PUT",
+      "path": "/api/v1/notes/{noteId}/files/{fileId}/public-image",
+      "description": "Publish a picture of the record at a public address.",
+      "permission": "Notes.Notes.PublishImages",
+      "tenancy": "tenantScoped",
+      "entity": "Note"
+    },
+    {
       "operationId": "notesStampsCreate",
       "method": "POST",
       "path": "/api/v1/stamps",
       "description": "Create a stamp.",
       "permission": "Notes.Stamps.Create",
+      "tenancy": "tenantScoped",
+      "entity": "Stamp"
+    },
+    {
+      "operationId": "notesStampsChangeMany",
+      "method": "POST",
+      "path": "/api/v1/stamps/actions/change-many",
+      "description": "Give several records the same values, all of them or none. A wrong record is reported in errors, with 200.",
+      "permission": "Notes.Stamps.ChangeMany",
+      "tenancy": "tenantScoped",
+      "entity": "Stamp"
+    },
+    {
+      "operationId": "notesStampsDeleteMany",
+      "method": "POST",
+      "path": "/api/v1/stamps/actions/delete-many",
+      "description": "Delete several records, all of them or none. A wrong record is reported in errors, with 200.",
+      "permission": "Notes.Stamps.DeleteMany",
       "tenancy": "tenantScoped",
       "entity": "Stamp"
     },
@@ -219,6 +320,15 @@
       "path": "/api/v1/stamps/{stampId}",
       "description": "One stamp of the current tenant.",
       "permission": "Notes.Stamps.Read",
+      "tenancy": "tenantScoped",
+      "entity": "Stamp"
+    },
+    {
+      "operationId": "notesStampsUpdate",
+      "method": "PATCH",
+      "path": "/api/v1/stamps/{stampId}",
+      "description": "Change a stamp (JSON Merge Patch).",
+      "permission": "Notes.Stamps.Update",
       "tenancy": "tenantScoped",
       "entity": "Stamp"
     }

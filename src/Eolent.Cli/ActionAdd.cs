@@ -148,7 +148,10 @@ public sealed partial class CliApp
             return null;
         }
 
-        var action = new ActionRequest(prefix, module, entity, plural, ApiRoute.Read(endpointsText, entity, plural), verb, route, request, response == "entity" ? null : response, collection);
+        var action = new ActionRequest(prefix, module, entity, plural, ApiRoute.Read(endpointsText, entity, plural), verb, route, request, response == "entity" ? null : response, collection, EntityDefinition.NumberAssignment(EntityDefinition.NumberPropertyOf(moduleFolder, ns, entity)))
+        {
+            Lines = File.Exists(Path.Combine(api, entity + "Lines.cs")),
+        };
         var existing = Path.Combine(application, action.ClassName + ".cs");
         if (File.Exists(existing))
         {
@@ -258,7 +261,7 @@ public sealed partial class CliApp
             : $"{entity} has no screens in the web project ({page}): write them first with eolent entity add {entity} --ui (or leave out --ui here)";
     }
 
-    private sealed record ActionRequest(string Prefix, string Module, string Entity, string Plural, ApiRoute Api, string Verb, string Route, IReadOnlyList<EntityField> Request, string? Record, bool Collection = false)
+    private sealed record ActionRequest(string Prefix, string Module, string Entity, string Plural, ApiRoute Api, string Verb, string Route, IReadOnlyList<EntityField> Request, string? Record, bool Collection = false, string NumberSample = "")
     {
         public string Ns => Prefix + "." + Module;
 
@@ -269,6 +272,8 @@ public sealed partial class CliApp
         public string Permission => Module + "." + Plural + "." + Verb;
 
         public string Answer => Record ?? Entity;
+
+        public bool Lines { get; init; }
     }
 
     // RefreshAvailability gives refresh-availability.
@@ -392,8 +397,9 @@ public sealed partial class CliApp
         var read = hasRequest
             ? $"\n        // An empty body, null or a body that is not JSON is a Malformed validation error (JsonBody); one that is JSON but not valid is the validator's.\n        var request = await context.Request.ReadJsonBodyAsync<{action.RequestName}>(context.RequestAborted).ConfigureAwait(false);\n"
             : string.Empty;
+        // A record with lines is answered with them (spec/lines.md section 2).
         var answer = action.Record is null
-            ? "        context.Response.SetETag(entity);\n        return Results.Ok(" + action.Entity + "Endpoints.Show(entity));"
+            ? "        context.Response.SetETag(entity);\n        " + (action.Lines ? LineEdits.DocumentAnswer(action.Entity) : LineEdits.ShownAnswer(action.Entity))
             : "        return Results.Ok(answer);";
         var run = action.Record is null
             ? $"        await action.RunAsync(entity, {(hasRequest ? "request, " : string.Empty)}context.RequestAborted).ConfigureAwait(false);\n"
@@ -471,7 +477,7 @@ public sealed partial class CliApp
                 {
                     var id = Guid.CreateVersion7();
                     var now = DateTimeOffset.UtcNow;
-                    await host.InTenantAsync(tenant, context => context.Set<{{action.Entity}}>().Add(new {{action.Entity}} { Id = id, CreatedAt = now, UpdatedAt = now }));
+                    await host.InTenantAsync(tenant, context => context.Set<{{action.Entity}}>().Add(new {{action.Entity}} { Id = id, {{action.NumberSample}}CreatedAt = now, UpdatedAt = now }));
                     return id;
                 }
 

@@ -656,7 +656,7 @@ internal static class ImportGenerator
             var required = requiredToCreate?.Contains(x.Name) ?? (!x.Nullable && source.Use != "readOnly" && !x.Column.Defaulted);
             return new EntityField(x.Name, type, required, // A code is shown by its name, which may be longer than the column that holds the code.
                 type == FieldType.String ? Math.Max(source.Length ?? 0, values is { Count: > 0 } ? values.Max(static v => v.Length) : 0) : 0, source.Precision ?? 0, source.Scale ?? 0,
-                reference?.Entity, values is { Count: > 0 } ? values : null, ReadOnly: written is not null && !written.Contains(x.Name));
+                reference?.Entity, values is { Count: > 0 } ? values : null, ReadOnly: written is not null && !written.Contains(x.Name), PeopleNumber: x.Column.Number);
         }).ToList();
         var targets = new Dictionary<string, ReferenceTarget>(StringComparer.Ordinal);
         foreach (var reference in entity.References)
@@ -678,11 +678,45 @@ internal static class ImportGenerator
         var definition = new EntityDefinition(entity.Name, entity.Plural, fields, Delete: entity.Deletable, Create: entity.Writable, Update: entity.Writable);
         return new GenFile($"entities/{entity.Name}.json", WebDefinition.Text(module.Name, definition, targets, imported: true, createdAt: entity.Created is not null,
             // The screens put a section of these records under a record they refer to, which filters the list by that reference.
-            listFilters: entity.References.All(r => entity.Filters.Any(f => f.Reference == r)),
+            listFilters: FiltersByReferences(entity) && !ShownByItsParts(module, entity),
             sameRecordAs: SameRecordAs(module, entity),
+            // A shared table is reached through the entities over its parts where every one of its rows is in one of them.
+            menu: !ReachedThroughParts(module, entity),
             // The screens would otherwise pick a text field of their own, also one that may be empty.
             display: entity.Display?.Wire ?? "id",
             columns: entity.Columns));
+    }
+
+    private static bool FiltersByReferences(GenEntity entity) => entity.References.All(r => entity.Filters.Any(f => f.Reference == r));
+
+    // Every row of the entity over the root alone is also a record of an entity over one of its parts, whose section under a
+    // referred record shows it: a section of its own would list the same records again. Only when each part of the root has an
+    // entity of just that part with such a section, and no row is without a part: otherwise some rows would be in no section.
+    private static bool ShownByItsParts(GenModule module, GenEntity entity)
+    {
+        if (!entity.Source.RootOnly || entity.References.Count == 0 || module.Report.Table(entity.Source.Root)!.RowsWithoutPart != 0)
+        {
+            return false;
+        }
+
+        var over = module.Entities.Where(other => other.Source.Root == entity.Source.Root && !other.Source.RootOnly).ToList();
+        var parts = over.SelectMany(static other => other.Source.RequiredParts.Take(1).Concat(other.Source.OptionalParts.Select(static p => p.Table))).Distinct().ToList();
+        return parts.Count > 0 && parts.All(part => over.Any(other => other.Source.RequiredParts.Count == 1 && other.Source.RequiredParts[0] == part && FiltersByReferences(other)
+            && entity.References.All(r => other.References.Any(x => x.Property.Column.Source.Column == r.Property.Column.Source.Column))));
+    }
+
+    // Every row of the entity over the root alone is also a record of an entity over one of its parts, and each part has an entity
+    // of just that part: the people under customers and suppliers need no place in the menu of their own.
+    private static bool ReachedThroughParts(GenModule module, GenEntity entity)
+    {
+        if (!entity.Source.RootOnly || module.Report.Table(entity.Source.Root)!.RowsWithoutPart != 0)
+        {
+            return false;
+        }
+
+        var over = module.Entities.Where(other => other.Source.Root == entity.Source.Root && !other.Source.RootOnly).ToList();
+        var parts = over.SelectMany(static other => other.Source.RequiredParts.Take(1).Concat(other.Source.OptionalParts.Select(static p => p.Table))).Distinct().ToList();
+        return parts.Count > 0 && parts.All(part => over.Any(other => other.Source.RequiredParts.Count == 1 && other.Source.RequiredParts[0] == part));
     }
 
     // The referred entities whose records include these under the same id: the same first table, and no table that these may lack. A sales order is the sale it is, so the lines of the sale are its lines.

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Proves that what the eolent command line writes into an application of your own builds with warnings as errors, passes `dotnet format --verify-no-changes` and its tests (hub plan
 # client-of-an-outside-service, decisions 1, 2, 3 and 7): an application with its own tokens and a prefix that sorts after Microsoft (Octo), a module whose first entity is a mirror with a key and server fields,
-# an entity owned by a person and one owned by a department, a child mirror whose key is unique within its parent, an entity with a server field and native create and update, two row actions, a collection action, entities without a text field (named by a number key and by a short id, one with a guid key), JSON fields, an entity with files and files for one that exists (which wires the files module into the host), a job (which wires the jobs module into the host) and a client.
+# an entity owned by a person and one owned by a department, a child mirror whose key is unique within its parent, an entity with a server field and native create and update, two row actions, a collection action, entities without a text field (named by a number key and by a short id, one with a guid key), JSON fields, an entity with files and files for one that exists (which wires the files module into the host), a job (which wires the jobs module into the host), a client and the Kafka module.
 # Usage: build/check-generator-output.sh   (run from the repository root; it builds Release first)
 set -euo pipefail
 "$(dirname "$0")/build-release.sh"
@@ -67,7 +67,13 @@ run job add Supply Offers.Refresh --cron '0 * * * *'
 grep -q 'AddEolentJobs' src/Octo.Host/Program.cs || { echo "The first job did not wire the jobs module into the host."; exit 1; }
 grep -q '| Eolent.Jobs |' THIRD-PARTY.md || { echo "The jobs module is not in THIRD-PARTY.md."; exit 1; }
 grep -q 'Idempotency-Key' "$work/step.json" || { echo "The answer of job add does not name the Idempotency-Key header."; exit 1; }
+run job add Supply Offers.Send --queue
+grep -q '"queue": true' src/Octo.Supply/Octo.Supply.Api/module.json || { echo "The manifest has no queued job."; exit 1; }
 run client add Supply Catalog --base-address https://catalog.example.com --auth key
+run add kafka
+grep -q 'new KafkaModule(builder.Configuration)' src/Octo.Host/Program.cs || { echo "add kafka did not wire the Kafka module into the host."; exit 1; }
+grep -q '"supply.\*"' src/Octo.Host/appsettings.Development.json || { echo "add kafka did not choose the events of the module."; exit 1; }
+test -f compose.dev.yaml || { echo "add kafka wrote no development broker."; exit 1; }
 run entity add Memo --module Supply --plural Memos --field title:string:required --owned person
 grep -q 'IOwnedByPerson' src/Octo.Supply/Octo.Supply.Domain/Memo.cs || { echo "Memo is not owned by a person."; exit 1; }
 grep -q '"recordAccess"' src/Octo.Supply/Octo.Supply.Api/module.json || { echo "The manifest of Memo has no recordAccess."; exit 1; }

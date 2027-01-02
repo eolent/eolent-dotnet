@@ -10,3 +10,6 @@ N:FluentValidation
 N:Quartz
 N:OpenIddict
 N:Serilog
+# The driver and the tenant collections belong to Infrastructure.
+N:MongoDB
+N:Eolent.MongoDb

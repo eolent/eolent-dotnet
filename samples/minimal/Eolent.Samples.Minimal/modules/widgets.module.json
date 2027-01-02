@@ -8,6 +8,10 @@
     {
       "name": "files",
       "versionRange": ">=0.2.0-alpha.20"
+    },
+    {
+      "name": "localization",
+      "versionRange": ">=0.2.0-alpha.20"
     }
   ],
   "permissions": [
@@ -83,7 +87,8 @@
     {
       "name": "Widget",
       "tenancy": "tenantScoped",
-      "auditing": true
+      "auditing": true,
+      "translatedProperties": ["name"]
     }
   ],
   "events": [
@@ -122,6 +127,19 @@
       "name": "Widgets.Jobs.Fail",
       "displayName": "Fail every attempt",
       "tenancy": "perTenant",
+      "timeout": "PT1M",
+      "retry": {
+        "maxAttempts": 3,
+        "backoff": "PT1S"
+      },
+      "runPermission": "Widgets.Jobs.Run"
+    },
+    {
+      "name": "Widgets.Jobs.Queue",
+      "displayName": "Create a widget for each entry",
+      "description": "A queued job (conformance).",
+      "tenancy": "perTenant",
+      "queue": true,
       "timeout": "PT1M",
       "retry": {
         "maxAttempts": 3,

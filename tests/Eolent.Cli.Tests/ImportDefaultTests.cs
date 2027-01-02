@@ -58,6 +58,15 @@ public sealed class ImportDefaultTests : IDisposable
     private Task<int> OrderAsync(params string[] more) => RunAsync(["entity", "add", "Order", "--module", "Shop", "--field", "title:string:required", .. more]);
 
     [Theory]
+    [InlineData(new[] { "--import" }, true)]
+    [InlineData(new string[0], false)]
+    public async Task Module_add_has_the_manifest_rewritten_only_when_it_wrote_an_import(string[] words, bool expected)
+    {
+        await ShopAsync(words);
+        Assert.Equal(expected, _output.ToString().Contains("EOLENT_UPDATE_MANIFESTS=1", StringComparison.Ordinal));
+    }
+
+    [Theory]
     [InlineData(new[] { "--ui" }, true)]
     [InlineData(new[] { "--ui", "--import" }, true)]
     [InlineData(new[] { "--import" }, true)]

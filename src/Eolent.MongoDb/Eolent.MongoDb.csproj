@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Eolent.MongoDb</RootNamespace>
+    <Description>Optional: MongoDB beside the relational data of an Eolent application. A connection with a health check and collections that always filter by the current tenant.</Description>
+    <EolentPackageReadme>$(MSBuildThisFileDirectory)README.md</EolentPackageReadme>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="MongoDB.Driver" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Eolent.Kernel\Eolent.Kernel.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Eolent.MongoDb.Tests" />
+  </ItemGroup>
+
+</Project>

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using Eolent.Files.Api;
 using Eolent.Kernel.AspNetCore;
@@ -67,6 +68,8 @@ namespace Eolent.Registers.Domain
 
         public string Title { get; set; } = string.Empty;
 
+        public string? Label { get; set; }
+
         public Guid? OwnerUserId { get; set; }
 
         public DateTimeOffset CreatedAt { get; set; }
@@ -95,7 +98,7 @@ namespace Eolent.Samples.Minimal
 
     internal sealed record RegisterResponse(Guid Id, string Title, string? Number, Guid? DepartmentId, string Version, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt);
 
-    internal sealed record TicketResponse(Guid Id, string Title, Guid? OwnerUserId, string Version, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt);
+    internal sealed record TicketResponse(Guid Id, string Title, string? Label, Guid? OwnerUserId, string Version, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt);
 
     /// <summary>The operations of the registers module, declared once with <c>EolentOperation</c> like the widgets'.</summary>
     internal static class RegisterEndpoints
@@ -177,6 +180,45 @@ namespace Eolent.Samples.Minimal
                 .EolentOperation(Module, "registersTicketsList", Tenancy.TenantScoped, "Ticket", "The tickets of the caller (all of them with ReadAll).")
                 .EolentList(TicketSpec)
                 .Produces<ListResponse<TicketResponse>>(StatusCodes.Status200OK);
+            endpoints.MapDelete("/api/v1/tickets/{ticketId}", (Func<string, HttpContext, SampleContext, IUnitOfWork, Task<IResult>>)DeleteTicketAsync)
+                .RequirePermission("Registers.Tickets.Delete")
+                .EolentOperation(Module, "registersTicketsDelete", Tenancy.TenantScoped, "Ticket", "Delete a ticket for good.")
+                .RequiresIfMatch()
+                .Produces(StatusCodes.Status204NoContent);
+            endpoints.MapBulk(new BulkActions
+            {
+                Module = Module,
+                Entity = "Ticket",
+                CollectionPath = "/api/v1/tickets",
+                OperationPrefix = "registersTickets",
+                Delete = new BulkDelete
+                {
+                    Permission = "Registers.Tickets.Delete",
+                    ManyPermission = "Registers.Tickets.DeleteMany",
+                    Run = static async (services, id, version, cancellation) =>
+                    {
+                        var db = services.GetRequiredService<SampleContext>();
+                        var ticket = await LoadTicketAsync(db, id, cancellation).ConfigureAwait(false);
+                        EolentPreconditions.CheckVersion(ticket, version);
+                        db.Tickets.Remove(ticket);
+                        await services.GetRequiredService<IUnitOfWork>().CommitAsync(cancellation).ConfigureAwait(false);
+                        return null;
+                    },
+                },
+                Change = new BulkChange
+                {
+                    Permission = "Registers.Tickets.Update",
+                    ManyPermission = "Registers.Tickets.ChangeMany",
+                    Request = typeof(TicketBody),
+                    Run = static async (services, id, version, set, cancellation) =>
+                    {
+                        var ticket = await LoadTicketAsync(services.GetRequiredService<SampleContext>(), id, cancellation).ConfigureAwait(false);
+                        EolentPreconditions.CheckVersion(ticket, version);
+                        await ChangeTicketAsync(services.GetRequiredService<IUnitOfWork>(), services.GetRequiredService<TimeProvider>(), ticket, set, cancellation).ConfigureAwait(false);
+                        return ticket.Version;
+                    },
+                },
+            });
             endpoints.MapPost("/api/v1/tickets", (Func<HttpContext, SampleContext, IUnitOfWork, IIdGenerator, TimeProvider, Task<IResult>>)CreateTicketAsync)
                 .RequirePermission("Registers.Tickets.Create")
                 .EolentOperation(Module, "registersTicketsCreate", Tenancy.TenantScoped, "Ticket", "Create a ticket; its owner is the caller.")
@@ -200,7 +242,7 @@ namespace Eolent.Samples.Minimal
 
         private static RegisterResponse Show(Register r) => new(r.Id, r.Title, r.Number, r.DepartmentId, r.Version, r.CreatedAt, r.UpdatedAt);
 
-        private static TicketResponse Show(Ticket t) => new(t.Id, t.Title, t.OwnerUserId, t.Version, t.CreatedAt, t.UpdatedAt);
+        private static TicketResponse Show(Ticket t) => new(t.Id, t.Title, t.Label, t.OwnerUserId, t.Version, t.CreatedAt, t.UpdatedAt);
 
         // An empty body is a JsonException the problem-details middleware does not map, and a literal null is no body either: both are malformed.
         private static async Task<JsonElement> ReadObjectAsync(HttpContext context)
@@ -397,7 +439,7 @@ namespace Eolent.Samples.Minimal
             // The owner is the caller, whatever the body says: the data layer stamps it.
             var body = await ReadObjectAsync(context).ConfigureAwait(false);
             var now = time.GetUtcNow();
-            var ticket = new Ticket { Id = ids.NewId(), Title = Text(body, "title", required: true, MaxTitle)!, CreatedAt = now, UpdatedAt = now };
+            var ticket = new Ticket { Id = ids.NewId(), Title = Text(body, "title", required: true, MaxTitle)!, Label = Text(body, "label", required: false, MaxNumber), CreatedAt = now, UpdatedAt = now };
             db.Tickets.Add(ticket);
             await unit.CommitAsync(context.RequestAborted).ConfigureAwait(false);
             context.Response.SetETag(ticket);
@@ -418,23 +460,41 @@ namespace Eolent.Samples.Minimal
 
         private static async Task<IResult> UpdateTicketAsync(string ticketId, HttpContext context, SampleContext db, IUnitOfWork unit, TimeProvider time)
         {
-            var ticket = TryId(ticketId, out var id) ? await db.Tickets.SingleOrDefaultAsync(t => t.Id == id, context.RequestAborted).ConfigureAwait(false) : null;
-            if (ticket is null)
-            {
-                throw EolentException.NotFound();
-            }
-
+            var ticket = await LoadTicketAsync(db, ticketId, context.RequestAborted).ConfigureAwait(false);
             context.Request.CheckIfMatch(ticket);
             var patch = await ReadObjectAsync(context).ConfigureAwait(false);
+            await ChangeTicketAsync(unit, time, ticket, patch, context.RequestAborted).ConfigureAwait(false);
+            context.Response.SetETag(ticket);
+            return Results.Ok(Show(ticket));
+        }
+
+        private static async Task<IResult> DeleteTicketAsync(string ticketId, HttpContext context, SampleContext db, IUnitOfWork unit)
+        {
+            var ticket = await LoadTicketAsync(db, ticketId, context.RequestAborted).ConfigureAwait(false);
+            context.Request.CheckIfMatch(ticket);
+            db.Tickets.Remove(ticket);
+            await unit.CommitAsync(context.RequestAborted).ConfigureAwait(false);
+            return Results.NoContent();
+        }
+
+        // A ticket the caller does not see is not found by the data layer; one they see and may not write is refused by it when saved.
+        private static async Task<Ticket> LoadTicketAsync(SampleContext db, string ticketId, CancellationToken cancellation)
+            => (TryId(ticketId, out var id) ? await db.Tickets.SingleOrDefaultAsync(t => t.Id == id, cancellation).ConfigureAwait(false) : null) ?? throw EolentException.NotFound();
+
+        private static async Task ChangeTicketAsync(IUnitOfWork unit, TimeProvider time, Ticket ticket, JsonElement patch, CancellationToken cancellation)
+        {
             if (patch.TryGetProperty("title", out _))
             {
                 ticket.Title = Text(patch, "title", required: true, MaxTitle)!;
             }
 
+            if (patch.TryGetProperty("label", out _))
+            {
+                ticket.Label = Text(patch, "label", required: false, MaxNumber);
+            }
+
             ticket.UpdatedAt = time.GetUtcNow();
-            await unit.CommitAsync(context.RequestAborted).ConfigureAwait(false);
-            context.Response.SetETag(ticket);
-            return Results.Ok(Show(ticket));
+            await unit.CommitAsync(cancellation).ConfigureAwait(false);
         }
     }
 
@@ -452,5 +512,7 @@ namespace Eolent.Samples.Minimal
     internal sealed class TicketBody
     {
         public string Title { get; init; } = string.Empty;
+
+        public string? Label { get; init; }
     }
 }

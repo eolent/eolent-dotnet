@@ -28,11 +28,15 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase, IBatchWithoutSavepo
 {
     private readonly TContext _context;
     private readonly AuditChangeRecorder? _audit;
+    private readonly List<DeferredEvent> _deferredAudit = [];
     private readonly EfIdempotencyStore<TContext>? _idempotency;
     private readonly IServiceProvider? _services;
     private bool _inBatch;
     private bool _inItem;
     private bool _skipItemSavepoints;
+
+    /// <inheritdoc />
+    public override bool InBatch => _inBatch;
 
     bool IBatchWithoutSavepoints.SkipItemSavepoints
     {
@@ -123,6 +127,7 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase, IBatchWithoutSavepo
     /// <inheritdoc />
     protected override IReadOnlyList<EventEnvelope> ChangeEvents()
     {
+        _deferredAudit.Clear();
         if (_audit is null)
         {
             return [];
@@ -130,8 +135,11 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase, IBatchWithoutSavepo
 
         // Handlers of domain events may have changed more entities; the entries describe everything that is saved.
         _context.ChangeTracker.DetectChanges();
-        return _audit.Collect(_context.ChangeTracker);
+        return _audit.Collect(_context.ChangeTracker, _deferredAudit);
     }
+
+    /// <inheritdoc />
+    protected override IReadOnlyList<DeferredEvent> DeferredChangeEvents() => [.. _deferredAudit];
 
     /// <inheritdoc />
     protected override IEnumerable<IHasDomainEvents> TrackedAggregates()
@@ -240,6 +248,7 @@ public sealed class EfUnitOfWork<TContext> : UnitOfWorkBase, IBatchWithoutSavepo
                 // A repeated attempt starts from nothing: what the failed one tracked, claimed and published is gone with its rollback.
                 _context.ChangeTracker.Clear();
                 ResetAfterRollback();
+                _services?.GetService<Eolent.Kernel.Errors.Warnings>()?.Forget();
                 // The failed commit took the idempotency claims out of the store and their rows were rolled back with it: the attempt that succeeds must save them.
                 _idempotency?.RestoreTakenClaims();
             }

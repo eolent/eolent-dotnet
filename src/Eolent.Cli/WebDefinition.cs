@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace Eolent.Cli;
 
@@ -40,6 +41,71 @@ internal static class WebDefinition
     /// <summary>Whether the definition file at <paramref name="path"/> says that the entity has an import.</summary>
     public static bool HasImport(string path) => Has(path, "import");
 
+    /// <summary>Whether the definition file at <paramref name="path"/> says that the entity has a history.</summary>
+    public static bool HasHistory(string path) => Has(path, "history");
+
+    /// <summary>The <c>change</c> list of the <c>bulk</c> block of the definition file at <paramref name="path"/>, or null when it has no such block.</summary>
+    public static IReadOnlyList<string>? BulkOf(string path)
+    {
+        if (!File.Exists(path))
+        {
+            return null;
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(File.ReadAllText(path));
+            if (!document.RootElement.TryGetProperty("bulk", out var bulk) || bulk.ValueKind != JsonValueKind.Object)
+            {
+                return null;
+            }
+
+            return bulk.TryGetProperty("change", out var change) && change.ValueKind == JsonValueKind.Array
+                ? [.. change.EnumerateArray().Where(static n => n.ValueKind == JsonValueKind.String).Select(static n => n.GetString()!)]
+                : [];
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// The definition with its <c>bulk</c> block (a definition that has one, or is of version 1, is left alone): the fields of the definition that <paramref name="shape"/> can set for many.
+    /// </summary>
+    public static string AddBulk(string json, BulkShape shape)
+    {
+        ArgumentNullException.ThrowIfNull(shape);
+        if (JsonNode.Parse(json) is not JsonObject definition)
+        {
+            throw new InvalidOperationException("the definition is not a JSON object.");
+        }
+
+        if (definition["bulk"] is not null || definition["definitionVersion"]?.GetValue<int>() < 2)
+        {
+            return json;
+        }
+
+        var names = (definition["fields"] as JsonArray)?.OfType<JsonObject>().Select(static f => f["name"]?.GetValue<string>()).OfType<string>() ?? [];
+        var change = BulkFields(shape, names);
+        var bulk = new JsonObject();
+        if (change.Count > 0)
+        {
+            bulk["change"] = new JsonArray([.. change.Select(static n => (JsonNode)JsonValue.Create(n))]);
+        }
+
+        definition["bulk"] = bulk;
+        return definition.ToJsonString(new JsonSerializerOptions { WriteIndented = true, IndentSize = 2 }) + "\n";
+    }
+
+    /// <summary>Of the <paramref name="fields"/> of a definition, those that <c>change-many</c> may set.</summary>
+    public static IReadOnlyList<string> BulkFields(BulkShape shape, IEnumerable<string> fields)
+    {
+        ArgumentNullException.ThrowIfNull(shape);
+        var settable = shape.UpdatePermission is null ? [] : shape.Properties.Select(static p => p.Wire).ToHashSet(StringComparer.Ordinal);
+        return [.. fields.Where(settable.Contains)];
+    }
+
     private static bool Has(string path, string property)
     {
         if (!File.Exists(path))
@@ -65,7 +131,7 @@ internal static class WebDefinition
     /// The definition of <paramref name="entity"/> as the file holds it (two-space indentation, a final newline), of <paramref name="version"/>: version 1 has no values, default or plural of a
     /// reference (the screens then show a text box and the referred record's id; the server still checks the values).
     /// </summary>
-    public static string Text(string module, EntityDefinition entity, IReadOnlyDictionary<string, ReferenceTarget> targets, int version = Version, bool attachments = false, bool import = false, bool imported = false, bool createdAt = true, bool search = true, bool listFilters = true, IReadOnlyList<string>? sameRecordAs = null, string? display = null, IReadOnlyList<string>? columns = null)
+    public static string Text(string module, EntityDefinition entity, IReadOnlyDictionary<string, ReferenceTarget> targets, int version = Version, bool attachments = false, bool import = false, bool imported = false, bool createdAt = true, bool search = true, bool listFilters = true, IReadOnlyList<string>? sameRecordAs = null, string? display = null, IReadOnlyList<string>? columns = null, bool history = false, IReadOnlyList<string>? bulk = null, bool menu = true)
     {
         ArgumentNullException.ThrowIfNull(entity);
         ArgumentNullException.ThrowIfNull(targets);
@@ -85,6 +151,10 @@ internal static class WebDefinition
             {
                 json.WriteString("display", named);
             }
+            else if (entity.NumberField is { } number)
+            {
+                json.WriteString("display", number.Wire);
+            }
 
             // The columns of the list after the one that names the record, where the owner of an imported table chose them.
             if (columns is not null)
@@ -102,12 +172,23 @@ internal static class WebDefinition
             // A server field is left out: the definition (version 2) has no read-only field yet, and the screens would put it into the create and edit forms. The API still answers it.
             // Version 2: the owner's property (a department's, which the client names) is the owner block's, not one of the user's fields: the screens add a department picker from it.
             var ownerName = entity.Owned is { } ownedRule && version >= 2 ? EntityDefinition.OwnerField(ownedRule).Name : null;
-            foreach (var field in entity.ClientFields.Where(f => f.Name != ownerName))
+            foreach (var field in entity.Fields.Where(f => (f.Client || f.Numbered) && f.Name != ownerName))
             {
                 json.WriteStartObject();
                 json.WriteString("name", field.Wire);
                 json.WriteString("type", TypeName(field.Type));
                 json.WriteBoolean("required", field.Required);
+                // The places of an amount, so that the screens write 879.00, and no grouping for a number people use (an order number): 1238, not 1,238.
+                if (version >= 2 && field.Type == FieldType.Decimal && field.Precision > 0)
+                {
+                    json.WriteNumber("scale", field.Scale);
+                }
+
+                if (version >= 2 && field.Type is FieldType.Int or FieldType.Long && (field.PeopleNumber || field.Name == entity.Key))
+                {
+                    json.WriteBoolean("grouping", false);
+                }
+
                 if (field.ReadOnly)
                 {
                     json.WriteBoolean("readOnly", true);
@@ -116,6 +197,11 @@ internal static class WebDefinition
                 if (field.Type is FieldType.String or FieldType.Json)
                 {
                     json.WriteNumber("length", field.Length);
+                }
+
+                if (field.Numbered)
+                {
+                    json.WriteBoolean("readOnly", true);
                 }
 
                 if (field.Long)
@@ -200,6 +286,11 @@ internal static class WebDefinition
                 }
             }
 
+            if (!menu && version >= 2)
+            {
+                json.WriteBoolean("menu", false);
+            }
+
             if (!createdAt)
             {
                 json.WriteBoolean("createdAt", false);
@@ -270,6 +361,12 @@ internal static class WebDefinition
                 json.WriteBoolean("attachments", true);
             }
 
+            // Version 2: the record's page gets a History part (GET .../{id}/history).
+            if (history && version >= 2)
+            {
+                json.WriteBoolean("history", true);
+            }
+
             // Version 2: the list can import rows (POST .../actions/import).
             if (import && version >= 2)
             {
@@ -281,11 +378,72 @@ internal static class WebDefinition
                 }
             }
 
+            // Version 2, last so that a definition written again and one marked by `bulk add` are the same: the list's rows can be chosen, and `change` names the fields one value can be given to.
+            if (bulk is not null && version >= 2)
+            {
+                json.WriteStartObject("bulk");
+                if (bulk.Count > 0)
+                {
+                    json.WriteStartArray("change");
+                    foreach (var name in bulk)
+                    {
+                        json.WriteStringValue(name);
+                    }
+
+                    json.WriteEndArray();
+                }
+
+                json.WriteEndObject();
+            }
+
             json.WriteEndObject();
         }
 
         return Encoding.UTF8.GetString(stream.ToArray()) + "\n";
     }
+
+    /// <summary>
+    /// The definition of a record with the <c>lines</c> block added (a definition that has one is left alone): what the screens need to edit the lines inside the record's form. The fields are
+    /// written as the record's own, without the server's; <c>computed</c> and <c>totals</c> are the values that only the server writes, of a line and of the record.
+    /// </summary>
+    public static string AddLines(string json, LinesShape shape, string moduleFolder)
+    {
+        ArgumentNullException.ThrowIfNull(shape);
+        if (System.Text.Json.Nodes.JsonNode.Parse(json) is not System.Text.Json.Nodes.JsonObject definition)
+        {
+            throw new InvalidOperationException("the definition is not a JSON object.");
+        }
+
+        if (definition["lines"] is not null)
+        {
+            return json;
+        }
+
+        var version = definition["definitionVersion"]?.GetValue<int>() ?? Version;
+        var line = shape.Line;
+        var targets = line.Fields.Where(static f => f.Reference is not null)
+            .Select(f => (f.Name, Target: Target(moduleFolder, f.Reference!)))
+            .Where(static t => t.Target is not null)
+            .ToDictionary(static t => t.Name, static t => t.Target!, StringComparer.Ordinal);
+        var own = System.Text.Json.Nodes.JsonNode.Parse(Text(shape.Module, line, targets, version))!.AsObject();
+        var block = new System.Text.Json.Nodes.JsonObject
+        {
+            ["entity"] = line.Name,
+            ["plural"] = line.Plural,
+            ["apiPath"] = line.Route.Segment,
+            ["parentProperty"] = shape.ParentIdWire,
+            ["operationPrefix"] = shape.ModuleKey + line.Plural,
+            ["fields"] = own["fields"]!.DeepClone(),
+            ["references"] = own["references"]!.DeepClone(),
+            ["computed"] = Computed(shape.Total is null ? null : "amount"),
+            ["totals"] = Computed(shape.Total?.Wire),
+        };
+        definition["lines"] = block;
+        return definition.ToJsonString(new JsonSerializerOptions { WriteIndented = true, IndentSize = 2 }) + "\n";
+    }
+
+    private static System.Text.Json.Nodes.JsonArray Computed(string? name)
+        => name is null ? [] : [new System.Text.Json.Nodes.JsonObject { ["name"] = name, ["type"] = "decimal" }];
 
     /// <summary>
     /// The reference target <paramref name="target"/> as its own definition describes it (its plural, API path, id parameter

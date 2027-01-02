@@ -120,6 +120,17 @@ public sealed class SqlServerSoftDeleteTests(SqlServerFixture fixture) : SoftDel
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
 }
 
+/// <summary>The lines of a record on a real SQL Server.</summary>
+[Collection("sqlserver")]
+[Trait("Category", "Database")]
+public sealed class SqlServerRecordLinesTests(SqlServerFixture fixture) : RecordLinesContract
+{
+    // The contract opens the same database several times; it is created once, empty, for the model of the contract.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _databases = new();
+
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(_databases.GetOrAdd(database, fixture.EmptyConnectionString));
+}
+
 /// <summary>A deleted row keeps its unique key, on a real SQL Server.</summary>
 [Collection("sqlserver")]
 [Trait("Category", "Database")]
@@ -222,6 +233,14 @@ public sealed class SqlServerJobsTests(SqlServerFixture fixture) : Eolent.Jobs.D
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
 }
 
+/// <summary>The Kafka module on a real SqlServer: stored messages, the claim of source and id, the two jobs.</summary>
+[Collection("sqlserver")]
+[Trait("Category", "Database")]
+public sealed class SqlServerKafkaTests(SqlServerFixture fixture) : Eolent.Kafka.DataContract.KafkaDataContract
+{
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
+}
+
 /// <summary>The settings store on a real SQL Server: levels, tenants, protected secrets and their re-encryption.</summary>
 [Collection("sqlserver")]
 [Trait("Category", "Database")]
@@ -244,6 +263,17 @@ public sealed class SqlServerWebhooksTests(SqlServerFixture fixture) : Eolent.We
 public sealed class SqlServerMailTests(SqlServerFixture fixture) : Eolent.Mail.DataContract.MailDataContract
 {
     protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(fixture.ConnectionString(database));
+}
+
+/// <summary>Public pictures over HTTP on a real SqlServer.</summary>
+[Collection("sqlserver")]
+[Trait("Category", "Database")]
+public sealed class SqlServerPublicImagesTests(SqlServerFixture fixture) : Eolent.Files.DataContract.PublicImagesContract
+{
+    // The contract opens its database once for every host.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _databases = new();
+
+    protected override void UseProvider(DbContextOptionsBuilder builder, string database) => builder.UseEolentSqlServer(_databases.GetOrAdd(database, fixture.EmptyConnectionString));
 }
 
 /// <summary>The files of records on a real SQL Server: added and removed in the unit of work, opened only with an audit entry, cleaned up seven days later.</summary>
@@ -290,6 +320,15 @@ public sealed class SqlServerOutsideCallTests(SqlServerFixture fixture) : Eolent
 [Collection("sqlserver")]
 [Trait("Category", "Database")]
 public sealed class SqlServerLoadTests(SqlServerFixture fixture) : Eolent.Kernel.Data.LoadContract.LoadContract
+{
+    protected override string NewDatabase() => fixture.EmptyConnectionString(System.Guid.NewGuid().ToString("N"));
+
+    protected override void UseProvider(DbContextOptionsBuilder builder, string connectionString) => builder.UseEolentSqlServer(connectionString);
+}
+
+[Collection("sqlserver")]
+[Trait("Category", "Database")]
+public sealed class SqlServerTranslationsTests(SqlServerFixture fixture) : TranslationsContract
 {
     protected override string NewDatabase() => fixture.EmptyConnectionString(System.Guid.NewGuid().ToString("N"));
 

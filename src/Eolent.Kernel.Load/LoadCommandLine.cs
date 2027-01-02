@@ -255,6 +255,10 @@ public static class LoadCommandLine
                 {
                     lines.Add("The mapping declares no checks of its own: no count and no sum was compared by it.");
                 }
+                else if (mapping.Entities.Select(static e => e.Target).Except(mapping.Checks.Select(static c => c.Target.Entity), StringComparer.Ordinal).ToList() is { Count: > 0 } uncompared)
+                {
+                    lines.Add($"No check of the mapping names {string.Join(", ", uncompared)}: no count and no sum of it was compared. Add one to \"checks\".");
+                }
 
                 if (!command.DryRun)
                 {
