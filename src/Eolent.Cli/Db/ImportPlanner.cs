@@ -722,30 +722,30 @@ internal static class ImportPlanner
     }
 
     /// <summary>
-    /// What a list is asked to be sorted by and cannot be: a page starts after the value of the last record of the page before, so every record needs one. The import says it as a problem, so that <c>--generate</c>
-    /// does not refuse what the import took.
+    /// What a list is asked to be sorted by and cannot be: a reference, a code, or a value that has no order. The import says it as a problem, so that <c>--generate</c> does not refuse what the import took. A column that may be
+    /// empty can be sorted by: its empty values come last.
     /// </summary>
     public static IEnumerable<string> Unsortable(ImportReport report)
     {
         foreach (var entity in report.Usable())
         {
             var columns = entity.AllTables()
-                .SelectMany(t => report.Table(t)!.Columns.Select(c => (Column: c, Optional: entity.OptionalParts.Exists(p => p.Table == t))))
-                .Where(static c => c.Column.Use is "field" or "readOnly" or "reference")
+                .SelectMany(t => report.Table(t)!.Columns)
+                .Where(static c => c.Use is "field" or "readOnly" or "reference")
                 .ToList();
             foreach (var name in (entity.SortBy ?? []).Distinct(StringComparer.Ordinal))
             {
-                var (column, optional) = name is "createdAt" or "updatedAt"
-                    ? columns.Find(c => c.Column.Timestamp is { Confirmed: true } stamp && stamp.As == name)
-                    : columns.Find(c => c.Column.Property == name && c.Column.Timestamp is not { Confirmed: true });
+                var column = name is "createdAt" or "updatedAt"
+                    ? columns.Find(c => c.Timestamp is { Confirmed: true } stamp && stamp.As == name)
+                    : columns.Find(c => c.Property == name && c.Timestamp is not { Confirmed: true });
                 if (column is null)
                 {
                     continue;
                 }
 
-                if (optional || column.Nullable || column.Use == "reference" || column.Codes is not null || column.Type is not ("string" or "int" or "long" or "decimal" or "date" or "datetime"))
+                if (column.Use == "reference" || column.Codes is not null || column.Type is not ("string" or "int" or "long" or "decimal" or "date" or "datetime"))
                 {
-                    yield return $"{entity.Name}: sortBy names {name}, which cannot be sorted by: a list is sorted by a text, a number, a date or a time that every record has (a column that may be empty gives no place among the pages), not by a code or a reference. Take it out of sortBy";
+                    yield return $"{entity.Name}: sortBy names {name}, which cannot be sorted by: a list is sorted by a text, a number, a date or a time, not by a code or a reference. Take it out of sortBy";
                 }
             }
         }

@@ -107,12 +107,22 @@ internal static class ImportListCode
             foreach (var sort in entity.Sorts)
             {
                 var value = Column(sort.Property);
-                if (Nullable(sort.Property))
+                var optional = sort.Property.Column.Nullable || sort.Property.Part.Optional;
+                if (optional)
+                {
+                    // Without its row, or with an empty column, the record has no value.
+                    var part = "x." + Member(sort.Property.Part);
+                    var clr = sort.Property.Column.Clr;
+                    value = sort.Property.Part.Optional
+                        ? $"{part} == null ? null : {(IsValueType(clr) ? $"({clr}?)" : string.Empty)}{part}.{sort.Property.Column.Member}"
+                        : value;
+                }
+                else if (Nullable(sort.Property))
                 {
                     value += IsValueType(sort.Property.Column.Clr) ? "!.Value" : "!";
                 }
 
-                order.Append(CultureInfo.InvariantCulture, $"\n        .By(\"{sort.Wire}\", static x => {value})");
+                order.Append(CultureInfo.InvariantCulture, $"\n        .By{(optional ? "Optional" : string.Empty)}(\"{sort.Wire}\", static x => {value})");
             }
 
             order.Append(";\n\n");

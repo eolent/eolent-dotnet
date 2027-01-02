@@ -61,7 +61,7 @@ public sealed class FieldInput
     public string? Group { get; init; }
 
     /// <summary>Whether the list can be sorted by the field (<c>sortable</c>).</summary>
-    [Description("True: the list can be sorted by the field, with an index. Required fields only; not a text or a secret; the --sortable option.")]
+    [Description("True: the list can be sorted by the field, with an index; records without a value come last. Not a text or a secret; the --sortable option.")]
     public bool? Sortable { get; init; }
 
     /// <summary>Whether the list can be filtered by the field (<c>filterable</c>).</summary>
@@ -345,7 +345,7 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
         [Description("The application name: letters and digits, starting with a capital letter.")] string name,
         [Description("The Eolent package version to use.")] string? eolentVersion = null,
         [Description("Also create the web project (web/) of the application with @eolent/web (needs Node.js 22.18 or later): sign-in (at the identity provider, or a password form with auth own), the shell and a typed client.")] bool web = false,
-        [Description("How people sign in: oidc (an external identity provider, the default), own (the host issues and checks its own tokens for the application's accounts: no identity provider, no identity module, a deployment kit with TOKENS_SIGNINGKEY) or proxy (a host like oidc, whose tokens come from your proxy in front of the application, and a web project that signs in at that proxy and holds no token; needs @eolent/web 0.2.0-alpha.7 or later).")] string? auth = null,
+        [Description("How people sign in: oidc (an external identity provider, the default), own (the host issues and checks its own tokens for the application's accounts, with no external identity provider; in .NET without the identity module, with a deployment kit with TOKENS_SIGNINGKEY; in Kotlin with the identity module kept, the own login being the issuer of its people, spec/tokens.md section 1) or proxy (a host like oidc, whose tokens come from your proxy in front of the application, and a web project that signs in at that proxy and holds no token; needs @eolent/web 0.2.0-alpha.7 or later).")] string? auth = null,
         [Description("The deployment mode: single (one organization runs the application, the default: one built-in tenant, no tenants module, no host operators) or multi (a platform for many tenants: the tenants module and host operators).")] string? tenancy = null,
         [Description("Make the application in the server's root folder itself instead of a new folder named after it (the root must be empty apart from hidden files such as .git; the name still names the projects).")] bool here = false,
         [Description("List the steps without doing them.")] bool dryRun = false,
@@ -526,7 +526,7 @@ internal sealed class EolentTools(AppFiles files, IProcessRunner runner, DocInde
         return RunCliAsync(words, dryRun, cancellationToken);
     }
 
-    [Description("Lets several records of an existing entity be deleted, changed and restored in one request (spec/many-rows.md): POST /api/v1/<plural>/actions/delete-many, change-many and restore-many, those the entity has the operation for one record of, all records or none. Each takes <Module>.<Plural>.DeleteMany or .ChangeMany and the permission of the operation for one record; change-many sets the properties of the update without the unique key and secrets. Writes <Entity>Bulk.cs and its tests, maps it, sets bulk and the permissions in the manifest. A new entity gets the same with bulk of add_entity. Lines have no such operations.")]
+    [Description("Lets several records of an existing entity be deleted, changed and restored in one request (spec/many-rows.md): POST /api/v1/<plural>/actions/delete-many, change-many and restore-many, those the entity has the operation for one record of, all records or none. Each takes <Module>.<Plural>.DeleteMany or .ChangeMany and the permission of the operation for one record; change-many sets the properties of the update without the unique key and secrets. Writes the code of these operations and its tests, maps it, sets bulk and the permissions in the manifest. A new entity gets the same with bulk of add_entity. Lines have no such operations.")]
     private Task<CallToolResult> AddBulk(
         [Description("The module of the entity.")] string module,
         [Description("The entity; it must exist (add_entity) with a delete or an update.")] string entity,
