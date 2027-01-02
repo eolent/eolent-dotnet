@@ -223,9 +223,10 @@ internal static class WebDefinition
                     json.WriteBoolean("long", true);
                 }
 
-                if (field.Reference is not null)
+                // An add-on's record is a reference of the screens only: the backend keeps a plain guid. Version 1 has no module of a target, so no such reference.
+                if ((field.Reference ?? (field.AddOn is not null && version >= 2 ? AddOnReference.Known[field.AddOn].Entity : null)) is { } referred)
                 {
-                    json.WriteString("reference", field.Reference);
+                    json.WriteString("reference", referred);
                 }
 
                 if (field.Values is not null && version >= 2)
@@ -319,9 +320,10 @@ internal static class WebDefinition
             }
 
             json.WriteStartObject("references");
-            foreach (var field in entity.Fields.Where(static f => f.Reference is not null))
+            foreach (var field in entity.Fields.Where(f => f.Reference is not null || (f.AddOn is not null && version >= 2 && (f.Client || f.Numbered))))
             {
-                if (!targets.TryGetValue(field.Name, out var target))
+                var target = field.AddOn is null ? targets.GetValueOrDefault(field.Name) : AddOnReference.Known[field.AddOn];
+                if (target is null)
                 {
                     continue;
                 }
@@ -347,6 +349,21 @@ internal static class WebDefinition
                     if (target.Lookup)
                     {
                         json.WriteBoolean("lookup", true);
+                    }
+
+                    if (target.ReadPermission is not null)
+                    {
+                        json.WriteString("readPermission", target.ReadPermission);
+                    }
+
+                    if (!target.Page)
+                    {
+                        json.WriteBoolean("page", false);
+                    }
+
+                    if (target.Whole)
+                    {
+                        json.WriteBoolean("whole", true);
                     }
                 }
                 json.WriteEndObject();

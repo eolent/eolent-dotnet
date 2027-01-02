@@ -32,6 +32,7 @@ internal enum FieldType
 /// <param name="Precision">The number of digits of a decimal.</param>
 /// <param name="Scale">The number of digits after the decimal point.</param>
 /// <param name="Reference">The entity of the same module whose id this guid field holds (<c>ref=Ticket</c>), or null: the screens then offer a picker of that entity instead of a text box.</param>
+/// <param name="AddOn">The add-on's record whose id this guid field holds (<c>ref=Parties.Company</c>, see <see cref="AddOnReference"/>), or null.</param>
 /// <param name="Values">The codes a string field takes (<c>values=Open|InProgress|Closed</c>), a fixed list the code relies on, or null for free text.</param>
 /// <param name="Default">The value a new row takes when the create does not name one (<c>default=Open</c>): one of <paramref name="Values"/>, or null.</param>
 /// <param name="Numbered">Whether the module gives the field its value from a series when the record is created (<c>--number</c>); it is a <see cref="Server"/> field.</param>
@@ -47,7 +48,7 @@ internal enum FieldType
 /// <param name="Filterable">Whether the list was asked to filter by it (<c>filterable</c>, <c>--filterable</c>).</param>
 /// <param name="PeopleNumber">Whether it is a number that people use (the shown key of an imported table): the screens write it without grouping.</param>
 /// <param name="ReadOnly">The API answers the value and takes none (a column of an imported table that the module or the other application writes): the web definition says so, and the screens show it and leave it off their forms.</param>
-internal sealed record EntityField(string Name, FieldType Type, bool Required, int Length, int Precision, int Scale, string? Reference = null, IReadOnlyList<string>? Values = null, string? Default = null, bool Server = false, bool Long = false, string? Group = null, bool Sortable = false, bool Filterable = false, bool ReadOnly = false, bool Numbered = false, bool PeopleNumber = false)
+internal sealed record EntityField(string Name, FieldType Type, bool Required, int Length, int Precision, int Scale, string? Reference = null, IReadOnlyList<string>? Values = null, string? Default = null, bool Server = false, bool Long = false, string? Group = null, bool Sortable = false, bool Filterable = false, bool ReadOnly = false, bool Numbered = false, bool PeopleNumber = false, string? AddOn = null)
 {
     /// <summary>Whether a client writes the field: it is in the create and change requests.</summary>
     public bool Client => !Server;
@@ -191,6 +192,11 @@ internal sealed partial record EntityDefinition(string Name, string Plural, IRea
         if (fields.FirstOrDefault(static f => f.Server && f.IsSecret) is { } serverSecret)
         {
             return (null, null, $"{serverSecret.Name} is a secret, which a client writes and nobody reads: it cannot be server as well");
+        }
+
+        if (fields.FirstOrDefault(static f => f.Server && f.AddOn is not null) is { } serverAddOn)
+        {
+            return (null, null, $"{serverAddOn.Name} is ref={serverAddOn.AddOn} and server: the screens show no server field; leave out ref= (a plain guid the module fills) or server");
         }
 
         if (fields.FirstOrDefault(static f => f.Server && f.Reference is not null) is { } serverReference)
@@ -539,6 +545,7 @@ internal sealed partial record EntityDefinition(string Name, string Plural, IRea
         int? length = null;
         (int, int)? precision = null;
         string? reference = null;
+        string? addOn = null;
         IReadOnlyList<string>? values = null;
         string? defaultValue = null;
         var server = false;
@@ -599,9 +606,20 @@ internal sealed partial record EntityDefinition(string Name, string Plural, IRea
 
                 precision = (p, s);
             }
-            else if (reference is null && option.StartsWith("ref=", StringComparison.OrdinalIgnoreCase))
+            else if (reference is null && addOn is null && option.StartsWith("ref=", StringComparison.OrdinalIgnoreCase))
             {
                 var target = option["ref=".Length..];
+                if (target.Contains('.', StringComparison.Ordinal))
+                {
+                    if (type != FieldType.Guid || !AddOnReference.Known.ContainsKey(target))
+                    {
+                        return (null, $"ref=Module.Entity is for a guid field and names an add-on's record, one of {string.Join(", ", AddOnReference.Known.Keys.Order(StringComparer.Ordinal))}; \"{name}\" has \"{option}\"");
+                    }
+
+                    addOn = target;
+                    continue;
+                }
+
                 if (type != FieldType.Guid || !Identifier().IsMatch(target) || !char.IsAsciiLetterUpper(target[0]))
                 {
                     return (null, $"ref=Entity is for a guid field and names an entity of the module (one word starting with a capital letter); \"{name}\" has \"{option}\"");
@@ -642,7 +660,7 @@ internal sealed partial record EntityDefinition(string Name, string Plural, IRea
             }
         }
 
-        var field = new EntityField(name, type.Value, required, length ?? (type == FieldType.Json ? JsonDefaultLength : isLong ? DefaultTextLength : 100), precision?.Item1 ?? 18, precision?.Item2 ?? 4, reference, values, defaultValue, server, isLong, group, sortable, filterable);
+        var field = new EntityField(name, type.Value, required, length ?? (type == FieldType.Json ? JsonDefaultLength : isLong ? DefaultTextLength : 100), precision?.Item1 ?? 18, precision?.Item2 ?? 4, reference, values, defaultValue, server, isLong, group, sortable, filterable, AddOn: addOn);
         if ((sortable ? SortProblem(field) : null) is { } unsortable)
         {
             return (null, unsortable);

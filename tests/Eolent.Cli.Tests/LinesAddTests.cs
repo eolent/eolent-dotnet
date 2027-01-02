@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 
 namespace Eolent.Cli.Tests;
@@ -212,6 +213,74 @@ public sealed class LinesAddTests : IDisposable
         Assert.NotEqual(0, await RunAsync("entity", "add", "Fee", "--module", "Billing", "--lines-of", "Invoice", "--field", "description:string:required"));
         Assert.NotEqual(0, await RunAsync("entity", "soft-delete", "Billing", "Invoice"));
         Assert.Contains("has lines", _output.ToString(), StringComparison.Ordinal);
+        Assert.Equal(before, Snapshot());
+    }
+
+    [Fact]
+    public async Task A_repeat_that_changes_nothing_of_the_backend_writes_the_page_before_the_tests()
+    {
+        Assert.Equal(0, await RunAsync("entity", "add", "Invoice", "--module", "Billing", "--field", "title:string:required"));
+        WebProject();
+        var tests = Path.Combine(_root, "tests", "Acme.Billing.Tests");
+        Directory.CreateDirectory(tests);
+        File.WriteAllText(Path.Combine(tests, "Acme.Billing.Tests.csproj"), "<Project><ItemGroup></ItemGroup></Project>");
+        Assert.Equal(0, await RunLinesWithScreensAsync());
+        Assert.Contains(_runner.Commands, static c => c.Contains("dotnet test ", StringComparison.Ordinal));
+
+        // The tests are faked here, so the manifest gets the operation that their run writes by hand. Before it has it, a repeat runs them.
+        Assert.Equal(0, await RunLinesWithScreensAsync());
+        Assert.Contains(_runner.Commands, static c => c.Contains("dotnet test ", StringComparison.Ordinal));
+        var manifest = Path.Combine(_root, "src", "Acme.Billing", "Acme.Billing.Api", "module.json");
+        var json = JsonNode.Parse(File.ReadAllText(manifest))!;
+        json["operations"]!.AsArray().Add(new JsonObject { ["operationId"] = "billingInvoicesPreview" });
+        File.WriteAllText(manifest, json.ToJsonString());
+
+        Assert.Equal(0, await RunLinesWithScreensAsync());
+        var screens = _runner.Commands.FindIndex(static c => c.Contains("screens --definition", StringComparison.Ordinal));
+        Assert.InRange(screens, 0, _runner.Commands.FindIndex(static c => c.Contains("dotnet test ", StringComparison.Ordinal)) - 1);
+
+        // Tests that fail then are said to fail, and the screens are written all the same.
+        _runner.Results.Enqueue((1, "a test failed"));
+        Assert.NotEqual(0, await RunLinesWithScreensAsync());
+        Assert.Contains(_runner.Commands, static c => c.Contains("screens --definition", StringComparison.Ordinal));
+        Assert.Contains("what fails was there before", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_field_that_names_an_add_ons_record_is_a_plain_guid_that_the_definition_names()
+    {
+        Assert.Equal(0, await RunAsync("entity", "add", "Invoice", "--module", "Billing", "--field", "title:string:required", "--field", "companyId:guid:required:ref=Parties.Company"));
+        Assert.Equal(0, await RunAsync("entity", "add", "InvoiceLine", "--module", "Billing", "--lines-of", "Invoice", "--field", "productId:guid:ref=Invoicing.Product"));
+
+        Assert.DoesNotContain("ICompanyLookup", Read("Acme.Billing.Application/InvoiceService.cs"), StringComparison.Ordinal);
+        using var definition = JsonDocument.Parse(Read("entities/Invoice.json"));
+        var company = definition.RootElement.GetProperty("references").GetProperty("companyId");
+        Assert.Equal("Company", company.GetProperty("entity").GetString());
+        Assert.Equal("Parties", company.GetProperty("module").GetString());
+        var product = definition.RootElement.GetProperty("lines").GetProperty("references").GetProperty("productId");
+        Assert.Equal("Invoicing.Catalog.Read", product.GetProperty("readPermission").GetString());
+        Assert.False(product.GetProperty("page").GetBoolean());
+        Assert.True(product.GetProperty("whole").GetBoolean());
+    }
+
+    [Theory]
+    [InlineData("companyId:guid:ref=Parties.Nobody")]
+    [InlineData("companyId:string:ref=Parties.Company")]
+    [InlineData("companyId:guid:server:ref=Parties.Company")]
+    public async Task A_reference_to_an_add_on_that_cannot_work_is_refused(string field)
+    {
+        var before = Snapshot();
+        Assert.NotEqual(0, await RunAsync("entity", "add", "Invoice", "--module", "Billing", "--field", "title:string:required", "--field", field));
+        Assert.Equal(before, Snapshot());
+    }
+
+    [Fact]
+    public async Task With_ui_an_add_ons_record_needs_the_add_on_in_the_host()
+    {
+        WebProject();
+        var before = Snapshot();
+        Assert.NotEqual(0, await RunAsync("entity", "add", "Invoice", "--module", "Billing", "--field", "companyId:guid:ref=Parties.Company", "--ui"));
+        Assert.Contains("the host does not register", _output.ToString(), StringComparison.Ordinal);
         Assert.Equal(before, Snapshot());
     }
 

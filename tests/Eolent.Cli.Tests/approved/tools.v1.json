@@ -329,7 +329,7 @@
                 ]
               },
               "reference": {
-                "description": "For a guid field: the entity of the same module whose id it holds (for example Ticket); that entity must exist first, with its definition (add_entity writes one), and with ui the field\u0027s screen offers a picker of it. With required, a create must name a row of the tenant (there is no foreign key). Not for the first entity of add_module.",
+                "description": "For a guid field, one of two things. An entity of the same module whose id it holds (for example Ticket): that entity must exist first, with its definition (add_entity writes one), with ui the field\u0027s screen offers a picker of it, with required a create must name a row of the tenant (there is no foreign key); not for the first entity of add_module. Or an add-on\u0027s record, Parties.Company or Invoicing.Product (another name with a dot is refused): the backend keeps a plain guid and checks no row, also with required, and the screens show the record\u0027s name and pick it, which with ui needs the add-on in the application; this is allowed for the first entity of add_module.",
                 "type": [
                   "string",
                   "null"
@@ -821,7 +821,7 @@
                 ]
               },
               "reference": {
-                "description": "For a guid field: the entity of the same module whose id it holds (for example Ticket); that entity must exist first, with its definition (add_entity writes one), and with ui the field\u0027s screen offers a picker of it. With required, a create must name a row of the tenant (there is no foreign key). Not for the first entity of add_module.",
+                "description": "For a guid field, one of two things. An entity of the same module whose id it holds (for example Ticket): that entity must exist first, with its definition (add_entity writes one), with ui the field\u0027s screen offers a picker of it, with required a create must name a row of the tenant (there is no foreign key); not for the first entity of add_module. Or an add-on\u0027s record, Parties.Company or Invoicing.Product (another name with a dot is refused): the backend keeps a plain guid and checks no row, also with required, and the screens show the record\u0027s name and pick it, which with ui needs the add-on in the application; this is allowed for the first entity of add_module.",
                 "type": [
                   "string",
                   "null"
