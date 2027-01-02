@@ -76,6 +76,45 @@ public sealed class DbImportPlannerTests
     }
 
     [Fact]
+    public void A_sort_by_a_column_that_may_be_empty_is_a_problem_of_the_report_and_nothing_is_generated()
+    {
+        var schema = new DbSchema { Kind = DbKind.PostgreSql, ServerVersion = "18", MajorVersion = 18, Schema = "shop" };
+        schema.Tables.Add(Table("orders", ("id", "int4", false, null), ("name", "varchar", false, 100), ("issued_on", "date", true, null)));
+        var earlier = new Dictionary<string, EarlierTable>(StringComparer.Ordinal);
+        var first = ImportPlanner.Plan(new PlanInput("Sales", schema, null, null, null, earlier));
+        Assert.DoesNotContain(first.Problems, static p => p.Contains("sortBy", StringComparison.Ordinal));
+        first.Entities.Single().SortBy!.Add("issuedOn");
+
+        var again = ImportPlanner.Plan(new PlanInput("Sales", schema, null, first, null, earlier));
+
+        var problem = Assert.Single(again.Problems, static p => p.Contains("sortBy names issuedOn, which cannot be sorted by", StringComparison.Ordinal));
+        Assert.Contains(problem, ImportModel.Open(again));
+        Assert.Equal(problem, Assert.Throws<ImportException>(() => ImportModel.Build(again)).Message);
+    }
+
+    [Fact]
+    public void A_reference_to_a_record_over_two_tables_has_its_name_and_is_a_column_of_the_list()
+    {
+        var people = Table("people", ("id", "int4", false, null), ("name", "varchar", false, 100));
+        var customers = Table("customers", ("person_id", "int4", false, null), ("credit", "numeric", false, null));
+        customers.PrimaryKey.Clear();
+        customers.PrimaryKey.Add("person_id");
+        var orders = Table("orders", ("id", "int4", false, null), ("customer_id", "int4", false, null), ("total", "numeric", false, null));
+        orders.ForeignKeys.Add(new DbForeignKey("orders_customer", ["customer_id"], "shop", "customers", ["person_id"]));
+        var schema = new DbSchema { Kind = DbKind.PostgreSql, ServerVersion = "18", MajorVersion = 18, Schema = "shop" };
+        schema.Tables.Add(people);
+        schema.Tables.Add(customers);
+        schema.Tables.Add(orders);
+        schema.SharedKeys.Add(new DbSharedKey { Child = "customers", Parent = "people" });
+
+        var report = ImportPlanner.Plan(new PlanInput("Sales", schema, null, null, null, new Dictionary<string, EarlierTable>(StringComparer.Ordinal)));
+
+        var order = report.Entities.Single(static e => e.Root == "orders");
+        Assert.Equal(["customerId", "total"], ImportPlanner.ListColumns(report, order));
+        Assert.Contains("customerId", order.FilterBy!);
+    }
+
+    [Fact]
     public void A_module_with_nothing_to_generate_says_which_tables_another_one_holds()
     {
         var schema = new DbSchema { Kind = DbKind.PostgreSql, ServerVersion = "18", MajorVersion = 18, Schema = "shop" };

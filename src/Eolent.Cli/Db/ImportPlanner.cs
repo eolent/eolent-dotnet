@@ -718,6 +718,36 @@ internal static class ImportPlanner
         }
     }
 
+    /// <summary>
+    /// What a list is asked to be sorted by and cannot be: a page starts after the value of the last record of the page before, so every record needs one. The import says it as a problem, so that <c>--generate</c>
+    /// does not refuse what the import took.
+    /// </summary>
+    public static IEnumerable<string> Unsortable(ImportReport report)
+    {
+        foreach (var entity in report.Usable())
+        {
+            var columns = entity.AllTables()
+                .SelectMany(t => report.Table(t)!.Columns.Select(c => (Column: c, Optional: entity.OptionalParts.Exists(p => p.Table == t))))
+                .Where(static c => c.Column.Use is "field" or "readOnly" or "reference")
+                .ToList();
+            foreach (var name in (entity.SortBy ?? []).Distinct(StringComparer.Ordinal))
+            {
+                var (column, optional) = name is "createdAt" or "updatedAt"
+                    ? columns.Find(c => c.Column.Timestamp is { Confirmed: true } stamp && stamp.As == name)
+                    : columns.Find(c => c.Column.Property == name && c.Column.Timestamp is not { Confirmed: true });
+                if (column is null)
+                {
+                    continue;
+                }
+
+                if (optional || column.Nullable || column.Use == "reference" || column.Codes is not null || column.Type is not ("string" or "int" or "long" or "decimal" or "date" or "datetime"))
+                {
+                    yield return $"{entity.Name}: sortBy names {name}, which cannot be sorted by: a list is sorted by a text, a number, a date or a time that every record has (a column that may be empty gives no place among the pages), not by a code or a reference. Take it out of sortBy";
+                }
+            }
+        }
+    }
+
     // Where the key is a whole number and no field names a record, the owner is asked whether people use the key; an answer stands.
     private static void SettleKeys(ImportReport report)
     {
@@ -768,6 +798,15 @@ internal static class ImportPlanner
 
     private const int ColumnCount = 4;
 
+    /// <summary>
+    /// The entity that a reference to a table names; null where no entity of the module lies over it. Every table of a record has the key of its root, so the entity is the one the table is a required part of, else
+    /// the read-only one over the root (every row), else the first over the root.
+    /// </summary>
+    public static ReportEntity? Referred(IReadOnlyList<ReportEntity> entities, string table)
+        => entities.FirstOrDefault(e => e.AllTables().Contains(table)) is { Root: var root }
+            ? entities.FirstOrDefault(e => e.RequiredParts.Contains(table)) ?? entities.Where(e => e.Root == root).OrderByDescending(static e => e.RootOnly).First()
+            : null;
+
     /// <summary>The columns of a list after the one that names the record, where the report does not say them: a code of the record, then in turn a reference with a name, a code or state, an amount and a date.</summary>
     public static List<string> ListColumns(ImportReport report, ReportEntity entity)
     {
@@ -778,7 +817,7 @@ internal static class ImportPlanner
                 && !(c.Type == "string" && c.Use != "reference" && c.Codes is null && c.Length is null or > 500))
             .ToList();
         bool Named(ReportColumn c) => c.References is { } to && (to.Module is not null
-            || report.Entities.Exists(e => e.Root == to.Table && (e.DisplayField is not null || report.Table(e.Root)?.Key?.Shown is { Answer: "yes" })));
+            || Referred([.. report.Usable()], to.Table) is { } other && (other.DisplayField is not null || report.Table(other.Root)?.Key?.Shown is { Answer: "yes" }));
         var dates = columns.Where(static c => c.Use != "reference" && c.Type is "date" or "datetime").Select(static c => c.Property!).ToList();
         if (dates.Count == 0 && own.Exists(static c => c.Timestamp is { As: "createdAt", Confirmed: not false }))
         {
@@ -1136,6 +1175,7 @@ internal static class ImportPlanner
         }
 
         problems.AddRange(ListedWithoutEntity(report, unheld));
+        problems.AddRange(Unsortable(report));
         problems.AddRange(Cycles(report, auto, schema));
         problems.AddRange(schema.Tables.Where(t => t.RowSecurity && report.Table(t.Name)!.Decision == "import").OrderBy(t => t.Name, StringComparer.Ordinal)
             .Select(t => $"{t.Name}: row-level security shows this database user only some of the rows, so the counts and codes may be incomplete. Import as a user that sees every row, or leave the table out (decision: skip)"));

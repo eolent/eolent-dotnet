@@ -457,6 +457,28 @@ public sealed class LoadAddTests : IDisposable
     }
 
     [Fact]
+    public async Task A_names_file_that_db_import_read_too_names_one_entity_of_a_table_that_lies_under_several()
+    {
+        // The report as `db import` leaves it with this names file: the entity over the table alone has the name.
+        Write("import/Sales.import.json", """
+            { "formatVersion": 1, "module": "Sales", "database": "postgresql", "schema": "public",
+              "entities": [
+                { "name": "Quote", "plural": "Quotes", "root": "sale", "requiredParts": [ "quote" ] },
+                { "name": "Order", "plural": "Orders", "root": "sale", "rootOnly": true } ],
+              "tables": [
+                { "table": "sale", "key": { "column": "id" }, "columns": [ { "column": "id", "use": "key" }, { "column": "number", "property": "Number" } ] },
+                { "table": "quote", "key": { "column": "sale_id" }, "columns": [ { "column": "sale_id", "use": "key" } ] } ] }
+            """);
+        Write("names.json", """{ "tables": { "sale": { "entity": "Order" } } }""");
+
+        Assert.Equal(0, await RunAsync("load", "add", "--describe", "names.json"));
+
+        using var mapping = JsonDocument.Parse(Read("load/mapping.json"));
+        Assert.Equal("sale", Assert.Single(mapping.RootElement.GetProperty("entities").EnumerateArray()).GetProperty("from").GetString());
+        Assert.Single(mapping.RootElement.GetProperty("checks").EnumerateArray());
+    }
+
+    [Fact]
     public async Task A_source_and_a_table_with_long_names_get_an_alias()
     {
         Write("import/Sales.import.json", Report);
