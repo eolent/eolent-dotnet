@@ -159,6 +159,13 @@ public static partial class LoadRunner
         var read = new Dictionary<LoadValueRead, IReadOnlyDictionary<Guid, object?>>();
         foreach (var comparison in comparisons.Where(static c => c.Read is not null))
         {
+            // No record of this batch is loaded: nothing to ask the reader.
+            if (found.Count == 0)
+            {
+                read[comparison.Read!] = new Dictionary<Guid, object?>();
+                continue;
+            }
+
             using var scope = services.CreateScope();
             read[comparison.Read!] = await comparison.Read!.Read(scope.ServiceProvider, [.. found.Select(r => map[r.LegacyKey!])], cancellationToken).ConfigureAwait(false);
         }
