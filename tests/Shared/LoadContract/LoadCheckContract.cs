@@ -368,6 +368,19 @@ public abstract partial class LoadContract
     }
 
     [Fact]
+    public async Task A_check_in_code_that_says_it_compares_an_entity_that_no_module_declares_is_refused()
+    {
+        await using var host = await HostAsync(configure: static services => services.AddEolentLoadCheck("Bills", static (_, _, _) => Task.FromResult<IReadOnlyList<LoadCheckSum>>([]), ["Sales.Invoices"]));
+        Write("clients", Clients());
+        Write("bills", Bills());
+        await RunAsync(host, mapping: Unnamed);
+
+        var refused = await Assert.ThrowsAsync<LoadRefusedException>(() => CheckAsync(host, Unnamed));
+
+        Assert.Contains("Sales.Invoices, which no installed module declares", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_check_in_code_is_judged_like_any_other()
     {
         await using var host = await HostAsync(configure: static services => services.AddEolentLoadCheck("Stored balance", static (_, _, _) => Task.FromResult<IReadOnlyList<LoadCheckSum>>([new("north", 10m, 12.5m)])));

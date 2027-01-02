@@ -23,6 +23,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 
@@ -43,7 +44,25 @@ public sealed class SettingsApiTests : IAsyncLifetime
     private static readonly Guid Operator = Guid.Parse("33333333-0000-4000-8000-000000000001");
     private readonly string _keys = Path.Combine(Path.GetTempPath(), "eolent-settings-keys-" + Guid.NewGuid().ToString("N"));
     private readonly string _database = Guid.NewGuid().ToString();
+    private readonly BeforeDelete _beforeDelete = new();
     private IHost _host = null!;
+
+    // Runs once, when a removed setting value is about to be saved: what another request does between the read of the row and its removal.
+    private sealed class BeforeDelete : SaveChangesInterceptor
+    {
+        public Func<Task>? Next { get; set; }
+
+        public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            if (Next is { } next && eventData.Context!.ChangeTracker.Entries().Any(static e => e.State == EntityState.Deleted && e.Entity is SettingValue or HostSettingValue))
+            {
+                Next = null;
+                await next();
+            }
+
+            return result;
+        }
+    }
 
     private sealed class Json(string json, string name) : IEolentModule
     {
@@ -108,7 +127,7 @@ public sealed class SettingsApiTests : IAsyncLifetime
                 services.AddSingleton<ITenantDirectory, Directory>();
                 services.AddSingleton<IGrantStore>(grants);
                 services.AddSingleton<IFeatureOverrideStore, InMemoryFeatureOverrideStore>();
-                services.AddEolentData<TestContext>((_, options) => options.UseInMemoryDatabase(_database));
+                services.AddEolentData<TestContext>((_, options) => options.UseInMemoryDatabase(_database).AddInterceptors(_beforeDelete));
                 services.AddEolentAudit();
             })
             .Configure(app =>
@@ -219,6 +238,25 @@ public sealed class SettingsApiTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.NoContent, again.Status);
         Assert.False(after.GetProperty("isSet").GetBoolean());
         Assert.False(after.TryGetProperty("updatedAt", out _));
+    }
+
+    [Theory]
+    [InlineData(Theme, false)]
+    [InlineData(Limit, true)]
+    public async Task Two_clears_of_one_setting_at_once_both_succeed(string name, bool host)
+    {
+        var caller = host ? Operator : Admin;
+        object value = host ? 20 : "dark";
+        Assert.Equal(HttpStatusCode.OK, (await Send(HttpMethod.Put, Item(name, host), caller, body: new { value }, host: host)).Status);
+        (HttpStatusCode Status, string Text) other = default;
+        _beforeDelete.Next = async () => other = await Send(HttpMethod.Delete, Item(name, host), caller, host: host);
+
+        var clear = await Send(HttpMethod.Delete, Item(name, host), caller, host: host);
+        var after = Parse((await Send(HttpMethod.Get, Item(name, host), caller, host: host)).Text);
+
+        Assert.Equal(HttpStatusCode.NoContent, other.Status);
+        Assert.Equal((HttpStatusCode.NoContent, string.Empty), clear);
+        Assert.False(after.GetProperty("isSet").GetBoolean());
     }
 
     [Fact]
