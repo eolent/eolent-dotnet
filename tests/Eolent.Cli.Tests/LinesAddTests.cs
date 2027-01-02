@@ -91,8 +91,32 @@ public sealed class LinesAddTests : IDisposable
         Assert.Equal("billingInvoiceLines", lines.GetProperty("operationPrefix").GetString());
         Assert.Equal("total", lines.GetProperty("totals")[0].GetProperty("name").GetString());
 
+        // A load writes a line by an operation of its own, which the API does not reach.
+        var loading = Read("Acme.Billing.Application/InvoiceLineService.cs");
+        Assert.Contains("public sealed record LoadInvoiceLine(Guid InvoiceId, ", loading, StringComparison.Ordinal);
+        Assert.Contains("int? Position = null)", loading, StringComparison.Ordinal);
+        Assert.Contains("public static class InvoiceLineBusinessRules", loading, StringComparison.Ordinal);
+        Assert.Contains("services.TryAddScoped<InvoiceLineService>();", Read("Acme.Billing.Api/BillingModule.cs"), StringComparison.Ordinal);
+
         var before = Snapshot();
         Assert.Equal(0, await RunAsync(Lines));
+        Assert.Equal(before, Snapshot());
+
+        // Lines that were generated before they had a loading operation get it by the same command.
+        var module = Path.Combine(_root, "src", "Acme.Billing", "Acme.Billing.Api", "BillingModule.cs");
+        File.Delete(Path.Combine(_root, "src", "Acme.Billing", "Acme.Billing.Application", "InvoiceLineService.cs"));
+        File.WriteAllText(module, File.ReadAllText(module).Replace("services.TryAddScoped<InvoiceLineService>();", string.Empty, StringComparison.Ordinal));
+        Assert.Equal(0, await RunAsync(Lines));
+        Assert.Contains("services.TryAddScoped<InvoiceLineService>();", File.ReadAllText(module), StringComparison.Ordinal);
+        Assert.Equal(loading, Read("Acme.Billing.Application/InvoiceLineService.cs"));
+    }
+
+    [Fact]
+    public async Task Lines_cannot_take_the_name_of_the_files_that_save_them()
+    {
+        Assert.Equal(0, await RunAsync("entity", "add", "Invoice", "--module", "Billing"));
+        var before = Snapshot();
+        Assert.NotEqual(0, await RunAsync("entity", "add", "InvoiceLines", "--module", "Billing", "--lines-of", "Invoice", "--field", "description:string:required"));
         Assert.Equal(before, Snapshot());
     }
 

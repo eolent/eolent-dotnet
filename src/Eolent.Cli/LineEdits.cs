@@ -227,9 +227,12 @@ internal static class LineEdits
 
     public static string Registration(string code, LinesShape s)
     {
+        var loading = $"services.TryAddScoped<{s.Child}Service>();";
         if (code.Contains($"IModuleModel, {s.Child}Model>", StringComparison.Ordinal))
         {
-            return code;
+            // Lines that were generated before they had a loading operation get its registration.
+            var lines = $"services.TryAddScoped<{s.Service}>();";
+            return code.Contains(loading, StringComparison.Ordinal) ? code : Once(code, lines, lines + "\n        " + loading, $"register {s.Child}Service by hand: {loading}");
         }
 
         var end = code.LastIndexOf("\n    }\n", StringComparison.Ordinal);
@@ -238,7 +241,7 @@ internal static class LineEdits
             throw new InvalidOperationException($"this does not look like the module class of the template; register {s.Child}Model, I{s.Child}Store and {s.Service} by hand.");
         }
 
-        return code.Insert(end, $"\n\n        services.TryAddEnumerable(ServiceDescriptor.Singleton<IModuleModel, {s.Child}Model>());\n        services.TryAddScoped<I{s.Child}Store, Ef{s.Child}Store>();\n        services.TryAddScoped<{s.Service}>();");
+        return code.Insert(end, $"\n\n        services.TryAddEnumerable(ServiceDescriptor.Singleton<IModuleModel, {s.Child}Model>());\n        services.TryAddScoped<I{s.Child}Store, Ef{s.Child}Store>();\n        services.TryAddScoped<{s.Service}>();\n        {loading}");
     }
 
     public static string Manifest(string json, LinesShape s)

@@ -299,6 +299,8 @@ jobs:
       - run: dotnet restore --locked-mode
       - run: dotnet build --no-restore -c Release
       - run: build/check-generated-soft-delete.sh
+      # The lines of a record (hub ADR 0046) and the load of their data (spec/load.md section 5.5): generated, built, tested and loaded, twice and a third time.
+      - run: build/check-lines-load.sh
 
   # The import of an existing application (hub ADR 0017 and 0018), as its owner does it, on the hub's sample shop: an application is generated from the packages of this build, `eolent db import` takes the shop's tables over,
   # the adoption scripts are run, the shop goes on writing, the generated modules build and test, and the running application passes the hub's conformance categories of imported entities (build/check-db-import.sh).

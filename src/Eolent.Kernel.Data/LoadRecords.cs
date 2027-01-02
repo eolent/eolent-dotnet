@@ -76,7 +76,9 @@ internal static class LoadRecords
         foreach (var record in await All<T>(context).Where(e => ids.Contains(EF.Property<Guid>(e, key))).ToListAsync(cancellationToken).ConfigureAwait(false))
         {
             var id = (Guid)context.Model.FindEntityType(typeof(T))!.FindProperty(key)!.GetGetter().GetClrValue(record)!;
-            found[id] = new RecordState(record is ISoftDeletable { IsDeleted: true }, (record as IVersioned)?.Version);
+            // A line has no version: a fingerprint of what is stored says whether somebody changed it.
+            var version = record is IRecordLine ? LineFingerprint.Of(context.Model.FindEntityType(typeof(T))!, record) : (record as IVersioned)?.Version;
+            found[id] = new RecordState(record is ISoftDeletable { IsDeleted: true }, version);
         }
 
         return found;

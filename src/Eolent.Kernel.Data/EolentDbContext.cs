@@ -524,6 +524,11 @@ public abstract class EolentDbContext : DbContext
                     && entry.Entity is not IOwnedByPerson { OwnerUserId: not null } && entry.Entity is not IOwnedByDepartment { DepartmentId: not null };
             }
 
+            if (entry.Entity is Eolent.Kernel.Domain.IRecordLine line && line.Id == load.RecordId)
+            {
+                load.RecordVersion = LineFingerprint.Of(entry.Metadata, line);
+            }
+
             if (entry.Entity is Eolent.Kernel.Domain.IVersioned versioned && entry.Metadata.FindPrimaryKey() is { Properties: [var key] } && entry.Property(key.Name).CurrentValue is Guid own)
             {
                 if (own == load.RecordId)
