@@ -74,7 +74,7 @@ public static partial class LoadRunner
 
         var apart = (await lookup.Set<LoadMapRow>().AsNoTracking().Where(r => r.Entity == entity && r.State == "merged").Select(static r => r.LegacyId)
             .ToListAsync(cancellationToken).ConfigureAwait(false)).ToHashSet(StringComparer.Ordinal);
-        var listed = lines.Where(l => l.Entity == entity && (l.Kind == "rejected" || (l.Kind == "listed" && !WithRecord.Contains(l.Code))) && l.LegacyId.Length > 0)
+        var listed = lines.Where(l => l.Entity == entity && (l.Kind is "rejected" or "conflict" || (l.Kind == "listed" && !WithRecord.Contains(l.Code))) && l.LegacyId.Length > 0)
             .Select(static l => l.LegacyId).ToHashSet(StringComparer.Ordinal);
         var differing = new List<LoadReportListed>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -83,7 +83,7 @@ public static partial class LoadRunner
             var batch = new List<PreparedRow>(ValueBatch);
             await foreach (var (row, _) in RowsOfAsync(snapshot, plan, mapping.Source, entry, null, null, cancellationToken).ConfigureAwait(false))
             {
-                // A merged row has the values of the survivor, and a row without a record is counted by the comparison of the rows.
+                // A merged row has the values of the survivor, a row without a record is counted by the comparison of the rows, and a conflict is judged by its own line of the accepted differences.
                 if (row.Rejection is not null || row.LegacyId is not { } id || listed.Contains(id) || apart.Contains(id) || !seen.Add(id))
                 {
                     continue;
@@ -144,9 +144,12 @@ public static partial class LoadRunner
             {
                 var name = comparison.Field.Name;
                 object? old;
+                var now = comparison.Stored(record);
                 if (references.TryGetValue(name, out var reference))
                 {
-                    old = targets.TryGetValue(reference, out var id) ? id : Guid.Empty;
+                    // A reference without a target (the check marks it) leaves the record's reference empty.
+                    old = targets.TryGetValue(reference, out var id) ? id : null;
+                    now = now is Guid held && held == Guid.Empty ? null : now;
                 }
                 else if (row.Values[name] is { } node)
                 {
@@ -166,7 +169,7 @@ public static partial class LoadRunner
                 }
 
                 comparison.Compared++;
-                if (SameValue(old, comparison.Stored(record)))
+                if (SameValue(old, now))
                 {
                     comparison.Same++;
                 }
