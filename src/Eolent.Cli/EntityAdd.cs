@@ -251,6 +251,11 @@ public sealed partial class CliApp
             }
         }
 
+        if (AddOnReference.Problem(root, api, name, fields, web is not null) is { } addOnProblem)
+        {
+            return addOnProblem;
+        }
+
         // A reference field needs its target before anything is written: the backend keeps the id as a plain guid, and the screens need the target's list and screens to make a picker.
         IReadOnlyDictionary<string, ReferenceTarget> targets = new Dictionary<string, ReferenceTarget>();
         if (fields.Any(static f => f.Reference is not null))

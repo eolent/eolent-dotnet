@@ -41,7 +41,7 @@ public sealed class FieldInput
     public int? Scale { get; init; }
 
     /// <summary>The entity of the same module whose id this field holds (<c>ref=Ticket</c>).</summary>
-    [Description("For a guid field: the entity of the same module whose id it holds (for example Ticket); that entity must exist first, with its definition (add_entity writes one), and with ui the field's screen offers a picker of it. With required, a create must name a row of the tenant (there is no foreign key). Not for the first entity of add_module.")]
+    [Description("For a guid field: the entity of the same module whose id it holds (for example Ticket); that entity must exist first, with its definition (add_entity writes one), and with ui the field's screen offers a picker of it. With required, a create must name a row of the tenant (there is no foreign key). Or an add-on's record, Parties.Company or Invoicing.Product: a plain guid for the backend, named and picked on the screens. Not for the first entity of add_module.")]
     public string? Reference { get; init; }
 
     /// <summary>The codes a string field takes (<c>values=Open|InProgress|Closed</c>).</summary>

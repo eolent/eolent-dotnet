@@ -262,6 +262,11 @@ public sealed partial class CliApp
             }
         }
 
+        if (AddOnReference.Problem(root, api, name, fields, web is not null) is { } addOnProblem)
+        {
+            return addOnProblem;
+        }
+
         if (web is not null)
         {
             // The pickers of a line's references are made from the targets' own definitions, as for a record with --ui.
@@ -341,7 +346,17 @@ public sealed partial class CliApp
         AddLinesDefinition(session, moduleFolder, shape);
         AddLinesToHistory(session, moduleFolder, shape, history);
         AddLinesNote(session, moduleFolder, shape);
-        await RunModuleTestsAsync(session, root, ns).ConfigureAwait(false);
+        // A repeat that changes nothing of the backend (to have the record's page written with its lines) has nothing to prove. The tests are left alone: what a person has added to the record since, such as
+        // a number from a series, may fail tests that add its rows straight to the data layer, and would keep the page from being written. A run that stopped before the manifest had its operations runs them.
+        if (!session.ChangedFiles && File.ReadAllText(manifest).Contains($"\"{shape.ModuleKey}{shape.ParentPlural}Preview\"", StringComparison.Ordinal))
+        {
+            session.Next.Add($"dotnet test tests/{ns}.Tests   (the lines were there already and nothing of the backend changed, so this command did not run the module's tests)");
+        }
+        else
+        {
+            await RunModuleTestsAsync(session, root, ns).ConfigureAwait(false);
+        }
+
         if (!session.Failed)
         {
             session.Next.Add($"eolent migrations add Add{name}   (the table of the lines{(total is null ? string.Empty : $", and the column {total.Name} of {parent}: rows that are there start at 0")})");

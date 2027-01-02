@@ -19,6 +19,15 @@ namespace Eolent.Cli;
 /// <param name="Label">What the screens call one record of the target, where its name does not read well.</param>
 internal sealed record ReferenceTarget(string Entity, string Plural, string ApiPath, string IdParam, string Display, bool Lookup = false, string? Module = null, string? Label = null)
 {
+    /// <summary>The permission that reads the target, where it is not <c>Module.Plural.Read</c>.</summary>
+    public string? ReadPermission { get; init; }
+
+    /// <summary>False where one record of the target has no page of its own: its name is not a link.</summary>
+    public bool Page { get; init; } = true;
+
+    /// <summary>Whether the target's list answers every row at once and takes no search.</summary>
+    public bool Whole { get; init; }
+
     /// <summary>
     /// Checks that <paramref name="target"/> can be chosen from a picker and reads what the picker needs: an entity of the same module, whose list searches (<c>q</c>), with a definition.
     /// The problem is the message of a command line that cannot work, with the one-line fix; nothing has been written when it is returned.

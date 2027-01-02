@@ -186,6 +186,9 @@ internal sealed class Session(IProcessRunner runner, string workingDirectory, bo
         return true;
     }
 
+    /// <summary>Whether a step has written or changed a file (or would, in a dry run).</summary>
+    public bool ChangedFiles => _steps.Exists(static s => s.Action is "create" or "edit" or "replace" && s.Status is "done" or "planned");
+
     public List<string> Next { get; } = [];
 
     /// <summary>What a command could not fill in.</summary>

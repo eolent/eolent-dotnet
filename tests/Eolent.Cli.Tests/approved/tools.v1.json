@@ -329,7 +329,7 @@
                 ]
               },
               "reference": {
-                "description": "For a guid field: the entity of the same module whose id it holds (for example Ticket); that entity must exist first, with its definition (add_entity writes one), and with ui the field\u0027s screen offers a picker of it. With required, a create must name a row of the tenant (there is no foreign key). Not for the first entity of add_module.",
+                "description": "For a guid field: the entity of the same module whose id it holds (for example Ticket); that entity must exist first, with its definition (add_entity writes one), and with ui the field\u0027s screen offers a picker of it. With required, a create must name a row of the tenant (there is no foreign key). Or an add-on\u0027s record, Parties.Company or Invoicing.Product: a plain guid for the backend, named and picked on the screens. Not for the first entity of add_module.",
                 "type": [
                   "string",
                   "null"
@@ -821,7 +821,7 @@
                 ]
               },
               "reference": {
-                "description": "For a guid field: the entity of the same module whose id it holds (for example Ticket); that entity must exist first, with its definition (add_entity writes one), and with ui the field\u0027s screen offers a picker of it. With required, a create must name a row of the tenant (there is no foreign key). Not for the first entity of add_module.",
+                "description": "For a guid field: the entity of the same module whose id it holds (for example Ticket); that entity must exist first, with its definition (add_entity writes one), and with ui the field\u0027s screen offers a picker of it. With required, a create must name a row of the tenant (there is no foreign key). Or an add-on\u0027s record, Parties.Company or Invoicing.Product: a plain guid for the backend, named and picked on the screens. Not for the first entity of add_module.",
                 "type": [
                   "string",
                   "null"

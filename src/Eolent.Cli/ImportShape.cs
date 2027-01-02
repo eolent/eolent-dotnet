@@ -244,7 +244,8 @@ internal sealed record ImportShape(string Entity, string Plural, IReadOnlyList<E
             foreach (var field in document.RootElement.GetProperty("fields").EnumerateArray())
             {
                 var name = field.GetProperty("name").GetString()!;
-                if (field.TryGetProperty("reference", out var reference))
+                // An add-on's record is no entity of the module: an import takes its id as it is.
+                if (field.TryGetProperty("reference", out var reference) && !IsAddOn(document.RootElement, name))
                 {
                     references.Add((name, reference.GetString()!));
                 }
@@ -262,6 +263,10 @@ internal sealed record ImportShape(string Entity, string Plural, IReadOnlyList<E
 
         return (references, secrets);
     }
+
+    private static bool IsAddOn(JsonElement definition, string field)
+        => definition.TryGetProperty("references", out var references) && references.TryGetProperty(field, out var target)
+            && target.TryGetProperty("module", out var module) && target.TryGetProperty("entity", out var entity) && AddOnReference.Known.ContainsKey(module.GetString() + "." + entity.GetString());
 
     /// <summary>The parameters of a positional record, or null when the text does not declare it.</summary>
     internal static IReadOnlyList<(string Type, string Name)>? RecordParameters(string code, string record)
