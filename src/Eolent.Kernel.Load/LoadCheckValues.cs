@@ -26,7 +26,10 @@ public static partial class LoadRunner
 
     private sealed record ValueSum(string Check, decimal Source, decimal Target);
 
-    private sealed record Values(List<string> Fields, List<string> Uncompared, List<ValueSum> Sums, List<LoadReportListed> Differing);
+    private sealed record Values(List<string> Fields, List<string> Uncompared, List<ValueSum> Sums, List<LoadReportListed> Differing)
+    {
+        public List<LoadReportSkipped> Skipped { get; init; } = [];
+    }
 
     // How one field of the request is found in the record.
     private sealed record Comparison(PlanField Field, JsonPropertyInfo Property, Func<object, object?>? Stored, LoadValueRead? Read)
@@ -116,6 +119,8 @@ public static partial class LoadRunner
             }
         }
 
+        var skipped = comparisons.Where(static c => c.Untold > 0).Select(static c => new LoadReportSkipped(c.Field.Name, c.Untold)).ToList();
+
         // A field of which the writer could tell nothing for any row was not compared: a sum of no rows would read as agreement.
         foreach (var untold in comparisons.Where(static c => c.Compared == 0 && c.Untold > 0).ToList())
         {
@@ -130,7 +135,7 @@ public static partial class LoadRunner
             sums.AddRange(part.Part.Numbers.Select((number, i) => new ValueSum($"sum:{entity}.{part.Field.Name}.{number}", part.Old[i], part.Now[i])));
         }
 
-        return new Values([.. comparisons.Select(static c => c.Field.Name).Concat(parts.Select(static p => p.Field.Name))], [.. uncompared], sums, differing);
+        return new Values([.. comparisons.Select(static c => c.Field.Name).Concat(parts.Select(static p => p.Field.Name))], [.. uncompared], sums, differing) { Skipped = skipped };
     }
 
     private static async Task CompareBatchAsync(
