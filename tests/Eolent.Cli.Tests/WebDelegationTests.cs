@@ -227,7 +227,7 @@ public sealed class WebDelegationTests : IDisposable
     public async Task Soft_delete_says_that_the_screens_of_an_older_application_are_not_changed()
     {
         MakeWebProject();
-        SetEolentVersion("0.2.0-alpha.21");
+        SetEolentVersion("0.2.0-alpha.20");
         Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--delete", "--hard-delete", "--ui", "--json"));
         _runner.Commands.Clear();
         _output.GetStringBuilder().Clear();
@@ -270,7 +270,7 @@ public sealed class WebDelegationTests : IDisposable
     public async Task Ui_of_long_text_is_refused_for_a_kit_that_would_list_it(params string[] command)
     {
         MakeWebProject();
-        SetEolentVersion("0.2.0-alpha.21");
+        SetEolentVersion("0.2.0-alpha.20");
 
         Assert.Equal(2, await RunAsync([.. command, "--field", "notes:text", "--ui", "--prefix", "Acme"]));
 
@@ -309,7 +309,7 @@ public sealed class WebDelegationTests : IDisposable
     public async Task Ui_with_groups_is_refused_for_a_kit_that_would_ignore_them()
     {
         MakeWebProject();
-        SetEolentVersion("0.2.0-alpha.21");
+        SetEolentVersion("0.2.0-alpha.20");
 
         Assert.Equal(2, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "street:string:group=Address", "--ui"));
 
@@ -634,7 +634,7 @@ public sealed class WebDelegationTests : IDisposable
     public async Task Import_add_says_that_an_older_web_tool_cannot_add_the_button()
     {
         MakeWebProject();
-        SetEolentVersion("0.2.0-alpha.21");
+        SetEolentVersion("0.2.0-alpha.20");
         Assert.Equal(0, await RunAsync("entity", "add", "Customer", "--module", "Billing", "--field", "name:string:required", "--ui", "--no-import", "--json"));
         Directory.CreateDirectory(Path.Combine(Web, "src", "modules", "billing"));
         File.WriteAllText(Path.Combine(Web, "src", "modules", "billing", "customer.tsx"), "// the screen\n");

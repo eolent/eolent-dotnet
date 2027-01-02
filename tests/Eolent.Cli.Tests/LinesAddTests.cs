@@ -194,7 +194,7 @@ public sealed class LinesAddTests : IDisposable
         Assert.Equal(before, Snapshot());
 
         WebProject();
-        File.WriteAllText(Path.Combine(_root, "Directory.Packages.props"), "<Project><PropertyGroup><EolentVersion>0.2.0-alpha.21</EolentVersion></PropertyGroup></Project>");
+        File.WriteAllText(Path.Combine(_root, "Directory.Packages.props"), "<Project><PropertyGroup><EolentVersion>0.2.0-alpha.20</EolentVersion></PropertyGroup></Project>");
         _webPackage = null;
         before = Snapshot();
         Assert.NotEqual(0, await RunAsync([.. Lines, "--ui"]));
