@@ -26911,18 +26911,6 @@
                             "type": "string",
                             "format": "date-time"
                           },
-                          "translations": {
-                            "type": [
-                              "object",
-                              "null"
-                            ],
-                            "additionalProperties": {
-                              "type": "object",
-                              "additionalProperties": {
-                                "type": "string"
-                              }
-                            }
-                          },
                           "localized": {
                             "type": [
                               "object",
