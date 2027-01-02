@@ -419,6 +419,22 @@ public abstract partial class LoadContract
     }
 
     [Fact]
+    public async Task A_field_of_which_the_writer_can_tell_nothing_for_any_record_is_listed_as_not_compared()
+    {
+        var read = new LoadValueRead("number", static (_, _, _) => Task.FromResult<IReadOnlyDictionary<Guid, object?>>(new Dictionary<Guid, object?>()));
+        await using var host = await HostAsync(invoiceReads: [read]);
+        Write("clients", Clients());
+        Write("bills", Bills());
+        await RunAsync(host, mapping: Unnamed);
+
+        var report = await CheckAsync(host, Unnamed);
+
+        var entity = Assert.Single(report.NotCompared);
+        Assert.Contains("number", entity.Uncompared);
+        Assert.DoesNotContain(report.Sums, static s => s.Check == "values:Sales.Invoice.number");
+    }
+
+    [Fact]
     public async Task An_entity_that_a_check_in_code_says_it_compares_is_not_listed()
     {
         await using var host = await HostAsync(configure: static services => services.AddEolentLoadCheck("Bills", static (_, _, _) => Task.FromResult<IReadOnlyList<LoadCheckSum>>([]), ["Sales.Invoice"]));

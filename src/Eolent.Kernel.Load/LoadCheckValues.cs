@@ -34,6 +34,9 @@ public static partial class LoadRunner
         public int Compared { get; set; }
 
         public int Same { get; set; }
+
+        // Rows with a value of which the writer could tell nothing.
+        public int Untold { get; set; }
     }
 
     private sealed record PartComparison(PlanField Field, LoadPart Part)
@@ -113,6 +116,13 @@ public static partial class LoadRunner
             }
         }
 
+        // A field of which the writer could tell nothing for any row was not compared: a sum of no rows would read as agreement.
+        foreach (var untold in comparisons.Where(static c => c.Compared == 0 && c.Untold > 0).ToList())
+        {
+            comparisons.Remove(untold);
+            uncompared.Add(untold.Field.Name);
+        }
+
         var sums = comparisons.Select(c => new ValueSum($"values:{entity}.{c.Field.Name}", c.Compared, c.Same)).ToList();
         foreach (var part in parts)
         {
@@ -168,6 +178,7 @@ public static partial class LoadRunner
                 }
                 else if (!read[comparison.Read].TryGetValue(map[row.LegacyKey!], out now))
                 {
+                    comparison.Untold += row.Values[name] is not null || references.ContainsKey(name) ? 1 : 0;
                     continue;
                 }
 
@@ -231,6 +242,12 @@ public static partial class LoadRunner
                 for (var i = 0; i < part.Part.Numbers.Count; i++)
                 {
                     var number = part.Part.Numbers[i];
+                    // A member that no old item has is the module's own, as a field that the old row leaves empty.
+                    if (old.Count > 0 && !old.Any(item => item is JsonObject o && o[number] is not null))
+                    {
+                        continue;
+                    }
+
                     var before = old.Sum(item => item is JsonObject o && o[number] is { } value ? Number(value) : 0);
                     var after = now.Sum(item => item.GetValueOrDefault(number) ?? 0);
                     part.Old[i] += before;
