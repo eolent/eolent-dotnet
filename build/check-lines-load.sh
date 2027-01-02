@@ -55,7 +55,7 @@ NUGET
 
 echo "1. A record with lines."
 run module add Sales --entity Order --plural Orders --field number:string:required
-lines=(entity add OrderLine --module Sales --lines-of Order --field description:string:required --field quantity:decimal:required --field unitPrice:decimal:required --field extra:json --total 'total=quantity*unitPrice')
+lines=(entity add OrderLine --module Sales --lines-of Order --field description:string:required --field quantity:decimal:required --field unitPrice:decimal:required --total 'total=quantity*unitPrice')
 run "${lines[@]}"
 run "${lines[@]}" # a repeat changes nothing and fails nothing
 dotnet restore Shop.slnx >/dev/null

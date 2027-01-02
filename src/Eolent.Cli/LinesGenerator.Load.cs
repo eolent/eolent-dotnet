@@ -52,14 +52,13 @@ internal static partial class LinesGenerator
             : $"    private static void Check({child}Input input)\n    {{\n        var errors = new List<ValidationItem>();\n        new {child}Validator().Validate(input).AddTo(errors);\n        if (errors.Count > 0)\n        {{\n            throw new EolentValidationException(errors);\n        }}\n    }}";
         var checking = asyncCheck ? "await CheckAsync(input, cancellationToken).ConfigureAwait(false);" : "Check(input);";
         var contracts = lookups.Count > 0 ? $"using {s.Ns}.Contracts;\n" : string.Empty;
-        var domainKinds = s.Line.Fields.Any(static f => f.IsJson) ? "using Eolent.Kernel.Domain;\n" : string.Empty;
         return $$"""
             using System;
             using System.Collections.Generic;
             using System.Linq;
             using System.Threading;
             using System.Threading.Tasks;
-            {{domainKinds}}using Eolent.Kernel.Errors;
+            using Eolent.Kernel.Errors;
             using Eolent.Kernel.Identifiers;
             using Eolent.Kernel.Lines;
             using Eolent.Kernel.Loading;

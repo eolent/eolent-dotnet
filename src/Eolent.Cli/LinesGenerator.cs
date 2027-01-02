@@ -93,7 +93,7 @@ internal static partial class LinesGenerator
 
     private static string Domain(LinesShape s)
     {
-        var fields = Join(s.Line.Fields.Select(f => $"    /// <summary>The {f.Wire}.</summary>\n    public {f.PropertyType} {f.Name} {{ get; set; }}{(f is { IsText: true, Required: true } ? " = string.Empty;" : f is { IsJson: true, Required: true } ? " = JsonField.Parse(\"{}\");" : string.Empty)}\n"));
+        var fields = Join(s.Line.Fields.Select(f => $"    /// <summary>The {f.Wire}.</summary>\n    public {f.PropertyType} {f.Name} {{ get; set; }}{(f is { IsText: true, Required: true } ? " = string.Empty;" : string.Empty)}\n"));
         var amount = s.Total is null ? string.Empty : $"\n    /// <summary>{s.Total.First.Name} times {s.Total.Second.Name}, computed by <see cref=\"{s.Totals}\"/> when the line is saved.</summary>\n    public decimal Amount {{ get; set; }}\n";
         return $$"""
             using System;
