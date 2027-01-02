@@ -72,6 +72,12 @@ public static partial class LoadRunner
             }
         }
 
+        // Nothing to compare: the old rows are not read for it.
+        if (comparisons.Count == 0 && parts.Count == 0)
+        {
+            return new Values([], [.. uncompared], [], []);
+        }
+
         var apart = (await lookup.Set<LoadMapRow>().AsNoTracking().Where(r => r.Entity == entity && r.State == "merged").Select(static r => r.LegacyId)
             .ToListAsync(cancellationToken).ConfigureAwait(false)).ToHashSet(StringComparer.Ordinal);
         var listed = lines.Where(l => l.Entity == entity && (l.Kind is "rejected" or "conflict" || (l.Kind == "listed" && !WithRecord.Contains(l.Code))) && l.LegacyId.Length > 0)
