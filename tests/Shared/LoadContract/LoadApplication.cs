@@ -275,7 +275,7 @@ internal sealed class SalesModule : IEolentModule
 
 internal static class SalesWriters
 {
-    public static void AddSalesWriters(this IServiceCollection services, bool updates = true, bool deletesInvoices = false, bool resolvesErased = false)
+    public static void AddSalesWriters(this IServiceCollection services, bool updates = true, bool deletesInvoices = false, bool resolvesErased = false, IReadOnlyList<LoadValueRead>? invoiceReads = null)
     {
         services.AddEolentLoadWriter(new LoadWriter<CreateCustomer>
         {
@@ -292,7 +292,7 @@ internal static class SalesWriters
                 return Task.CompletedTask;
             },
         });
-        services.AddEolentLoadWriter(new LoadWriter<CreateInvoice> { Module = "sales", Entity = "Invoice", RecordType = typeof(Invoice), AsStored = new Dictionary<string, Func<string, string>> { ["number"] = static number => number.Replace(".", string.Empty, StringComparison.Ordinal) }, MayMark = ["Sales.Invoices.NegativeTotal", "Sales.Invoices.CustomerErased"], ResolvesErased = resolvesErased ? ["customerId"] : [], MayLeaveOut = ["Sales.Invoices.NothingToBill"], Create = CreateInvoiceAsync, Delete = deletesInvoices ? DeleteInvoiceAsync : null });
+        services.AddEolentLoadWriter(new LoadWriter<CreateInvoice> { Module = "sales", Entity = "Invoice", RecordType = typeof(Invoice), Reads = invoiceReads ?? [], AsStored = new Dictionary<string, Func<string, string>> { ["number"] = static number => number.Replace(".", string.Empty, StringComparison.Ordinal) }, MayMark = ["Sales.Invoices.NegativeTotal", "Sales.Invoices.CustomerErased"], ResolvesErased = resolvesErased ? ["customerId"] : [], MayLeaveOut = ["Sales.Invoices.NothingToBill"], Create = CreateInvoiceAsync, Delete = deletesInvoices ? DeleteInvoiceAsync : null });
         services.AddEolentLoadWriter(new LoadWriter<CreateDeal> { Module = "sales", Entity = "Deal", RecordType = typeof(Deal), Create = CreateDealAsync, Delete = DeleteDealAsync });
         services.AddEolentLoadWriter(new LoadWriter<CreateProject>
         {

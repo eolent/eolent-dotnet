@@ -29,7 +29,7 @@ public static partial class LoadRunner
     private sealed record Values(List<string> Fields, List<string> Uncompared, List<ValueSum> Sums, List<LoadReportListed> Differing);
 
     // How one field of the request is found in the record.
-    private sealed record Comparison(PlanField Field, JsonPropertyInfo Property, Func<object, object?> Stored)
+    private sealed record Comparison(PlanField Field, JsonPropertyInfo Property, Func<object, object?>? Stored, LoadValueRead? Read)
     {
         public int Compared { get; set; }
 
@@ -62,9 +62,13 @@ public static partial class LoadRunner
                 parts.Add(new PartComparison(field, part));
             }
             // A user is matched by a file of the load, which a check does not read.
+            else if (field.Rule.User is null && writer.Reads.FirstOrDefault(r => r.Field == field.Name) is { } read)
+            {
+                comparisons.Add(new Comparison(field, field.Property, null, read));
+            }
             else if (field.Rule.User is null && StoredOf(writer, field) is { } stored)
             {
-                comparisons.Add(new Comparison(field, field.Property, stored));
+                comparisons.Add(new Comparison(field, field.Property, stored, null));
             }
             else
             {
@@ -142,6 +146,13 @@ public static partial class LoadRunner
         }
 
         var found = rows.Where(r => map.TryGetValue(r.LegacyKey!, out var id) && records.ContainsKey(id)).ToList();
+        var read = new Dictionary<LoadValueRead, IReadOnlyDictionary<Guid, object?>>();
+        foreach (var comparison in comparisons.Where(static c => c.Read is not null))
+        {
+            using var scope = services.CreateScope();
+            read[comparison.Read!] = await comparison.Read!.Read(scope.ServiceProvider, [.. found.Select(r => map[r.LegacyKey!])], cancellationToken).ConfigureAwait(false);
+        }
+
         foreach (var row in found)
         {
             var record = records[map[row.LegacyKey!]];
@@ -150,7 +161,16 @@ public static partial class LoadRunner
             {
                 var name = comparison.Field.Name;
                 object? old;
-                var now = comparison.Stored(record);
+                object? now;
+                if (comparison.Read is null)
+                {
+                    now = comparison.Stored!(record);
+                }
+                else if (!read[comparison.Read].TryGetValue(map[row.LegacyKey!], out now))
+                {
+                    continue;
+                }
+
                 if (references.TryGetValue(name, out var reference))
                 {
                     // A reference without a target (the check marks it) leaves the record's reference empty.
