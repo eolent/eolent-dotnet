@@ -90,7 +90,7 @@ public sealed record LoadPart(
 /// </summary>
 /// <param name="Field">The field of the request (<c>addressCity</c>).</param>
 /// <param name="Read">The value stored for each of the records with these ids. A record without an entry has no such value to tell and is not compared; one with an entry of null holds nothing. It reads and writes nothing; it
-/// runs for the tenant of the check. The dictionary is never null. Only the first read of a field counts, and a read of a field wins over <see cref="LoadWriter.Stored"/> for it.</param>
+/// runs for the tenant of the check. The dictionary is never null. Only the first read of a field counts, and a read of a field wins over <c>Stored</c> for it.</param>
 public sealed record LoadValueRead(string Field, Func<IServiceProvider, IReadOnlyList<Guid>, CancellationToken, Task<IReadOnlyDictionary<Guid, object?>>> Read);
 
 /// <summary>How a load writes one entity. Registered with <see cref="LoadWriterServiceCollectionExtensions.AddEolentLoadWriter"/>.</summary>
